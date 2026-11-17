@@ -68,6 +68,7 @@ The game's side lives in the separate bunnyhop.lol project (`apps/web/src/client
 | `onBenchmark(listener)`, `benchmarkResult(result)` | both | F10's benchmark |
 | `onCustomCss(listener)` | client → game | The custom CSS file as `{ name, css }`, or `null`; sent on registration and on every save |
 | `openSettings()`, `setFullscreen(on)` | game → client | Open F10, toggle fullscreen |
+| `quit()` | game → client | Exit game in the game's menus: close the windows and quit, once what the page sent while unloading has gone (a second at most). Without it the game calls `window.close()`, which also quits, since the app quits when its last window closes |
 
 The main process accepts these only from the top frame of the main game window on a bunnyhop.lol origin, and it bounds and validates every value. A change to the bridge needs both projects: keep the client working against today's game, and the game working without the client.
 

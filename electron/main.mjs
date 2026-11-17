@@ -56,6 +56,7 @@ import { BENCHMARK_SECONDS, BenchmarkStore, sanitizeBenchmark } from './benchmar
 import { applyPriority } from './process-priority.mjs';
 import { checkForUpdate, isReleasePage } from './update-check.mjs';
 import { installSmokeFixture, runSmoke } from './smoke.mjs';
+import { settleWrites, WriteTracker } from './quit.mjs';
 import { CUSTOM_CSS_STARTER, CustomCssWatcher, customCssName, sanitizeCustomCssPath } from './custom-css.mjs';
 import { CustomSkiesWatcher, ensureSkiesFolder } from './custom-skies.mjs';
 
@@ -154,6 +155,10 @@ app.userAgentFallback = `${app.userAgentFallback} BunnyhopClient/${version}`;
 
 let gameWindow = null;
 let settingsWindow = null;
+/* The game's writes in flight (quit.mjs), and a quit already under way. */
+const gameWrites = new WriteTracker();
+let quitRequested = false;
+let quitting = false;
 let discordClient = null;
 let discordStatus = { state: 'disabled' };
 let presenceTimer = null;
@@ -321,6 +326,8 @@ function createGameWindow() {
   });
   win.webContents.on('render-process-gone', () => { cancelPendingResultCapture(); queuePresence({kind:'menu'}); dialog.showMessageBox(win,{type:'error',message:'The game stopped unexpectedly.',buttons:['Reload game','Close'],defaultId:0}).then(({response}) => response===0 ? win.loadURL(gameUrl({client:clientValue})).catch(()=>{}) : win.close()); });
   win.webContents.on('did-finish-load', raiseProcessPriority);
+  // Exit game: a beforeunload handler doesn't cancel a quit the page asked for.
+  win.webContents.on('will-prevent-unload', (event) => { if (quitRequested) event.preventDefault(); });
   win.on('closed', () => { if (gameWindow === win) gameWindow = null; });
   win.loadURL(gameUrl({
     client: clientValue,
@@ -459,10 +466,35 @@ function configureSession(ses) {
     if (details.resourceType === 'subFrame' && !isAllowedSubframe(details.url)) return callback({ cancel: true });
     callback({});
   });
-  ses.webRequest.onBeforeSendHeaders({ urls: GAME_ORIGINS.map((origin) => `${origin}/*`) }, (details, callback) => {
+  const gameUrls = { urls: GAME_ORIGINS.map((origin) => `${origin}/*`) };
+  ses.webRequest.onBeforeSendHeaders(gameUrls, (details, callback) => {
+    gameWrites.start(details);
     details.requestHeaders[CLIENT_HEADER] = version;
     callback({ requestHeaders: details.requestHeaders });
   });
+  ses.webRequest.onCompleted(gameUrls, (details) => gameWrites.end(details));
+  ses.webRequest.onErrorOccurred(gameUrls, (details) => gameWrites.end(details));
+}
+
+/* Exit game in the game's menus (game-preload quit): the windows close as
+   their close buttons would close them, so the page unloads as usual (the
+   page has dropped its own leave guard; a leftover one can't hold the quit),
+   and window-all-closed quits once what the page sent on its way out has
+   gone. */
+function requestQuit() {
+  if (quitRequested) return;
+  quitRequested = true;
+  if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close();
+  if (gameWindow && !gameWindow.isDestroyed()) gameWindow.close();
+  else quitWhenSent();
+}
+
+/* The last window closed: quit once the game's writes in flight are done (quit.mjs, a second at most). */
+async function quitWhenSent() {
+  if (quitting) return;
+  quitting = true;
+  await settleWrites(gameWrites);
+  app.quit();
 }
 
 function configureSettingsProtocol() {
@@ -843,6 +875,7 @@ function installIpc() {
   });
   ipcMain.handle('client:fullscreen', (event, value) => { requireGameSender(event); if (typeof value !== 'boolean') throw new Error('invalid fullscreen'); setGameFullscreen(value); return gameWindow.isFullScreen(); });
   ipcMain.handle('client:open-settings', (event) => { requireGameSender(event); createSettingsWindow(); });
+  ipcMain.handle('client:quit', (event) => { requireGameSender(event); requestQuit(); return true; });
   ipcMain.on('client:hotkey', (event, key) => {
     if (key !== 'F9' && key !== 'F10' && key !== 'F11') return;
     try {
@@ -923,7 +956,7 @@ app.whenReady().then(async () => {
     gameWindow.focus();
   });
   app.on('activate', () => {
-    if (!gameWindow) createGameWindow();
+    if (!gameWindow && !quitting && !quitRequested) createGameWindow();
   });
 });
 
@@ -941,4 +974,4 @@ app.on('before-quit', () => {
   cancelPendingResultCapture();
   stopDiscord();
 });
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => { quitWhenSent(); });

@@ -9,10 +9,14 @@ import { isGameUrl } from './policy.mjs';
    set in a build without the release stamp, so a release never serves the
    fixture page below or runs these scripts. */
 
+/* The game's writes the fixture received (POST paths), for the quit check. */
+const fixtureWrites = [];
+
 /** The fixture answers every game URL, so no smoke run touches the live site unless mode is 'live' or 'hold'. */
 export function installSmokeFixture(protocol) {
   protocol.handle('https', request => {
     if (!isGameUrl(request.url)) return new Response('Refused',{status:403});
+    if (request.method !== 'GET') { fixtureWrites.push(new URL(request.url).pathname); return new Response(null,{status:204}); }
     return new Response('<!doctype html><title>Bunnyhop integration fixture</title><h1>Bunnyhop</h1>',{headers:{'Content-Type':'text/html'}});
   });
 }
@@ -181,6 +185,26 @@ async function checkGameHotkeys(win, { refused = false, settingsOnly = false } =
   }
 }
 
+/* Exit game: the game page asks the app to quit while the settings window is
+   open and its own beforeunload handler would hold the page. Both windows
+   close, the page's pagehide beacon reaches the game origin before the app
+   quits, and the app exits 0 (run-smoke.mjs checks the code). */
+async function checkQuit(app, win, mode) {
+  const fail = message => { process.stderr.write(`electron smoke: ${message}\n`); app.exit(1); };
+  const stuck = setTimeout(() => fail('quit did not quit'), 10000);
+  app.once('will-quit', () => {
+    clearTimeout(stuck);
+    if (BrowserWindow.getAllWindows().length) return fail('windows left open at quit');
+    if (mode !== 'live' && !fixtureWrites.includes('/api/smoke-leave')) return fail('pagehide beacon cut off by the quit');
+    process.stdout.write(`electron smoke: quit from the game page passed${mode !== 'live' ? ' (beacon sent first)' : ''}\n`);
+  });
+  await win.webContents.executeJavaScript(`
+    addEventListener('pagehide', () => navigator.sendBeacon('/api/smoke-leave', 'bye'));
+    addEventListener('beforeunload', e => { e.preventDefault(); e.returnValue = ''; });
+    window.bunnyhopClient.quit()
+  `);
+}
+
 export function runSmoke({ app, win, mode, createSettingsWindow, gameLoadErrorUrl }) {
   // 'hold': the live site in hidden windows with the synthetic microphone, no checks, for a harness on the DevTools port.
   if (mode === 'hold') return;
@@ -232,6 +256,7 @@ export function runSmoke({ app, win, mode, createSettingsWindow, gameLoadErrorUr
         const cacheRefused = await win.webContents.executeJavaScript(`window.bunnyhopClient.getCachedContent('a'.repeat(64)).then(()=>false,()=>true)`);
         if (!cacheRefused) throw new Error('untrusted origin gained cache access');
         if (!await win.webContents.executeJavaScript(`window.bunnyhopClient.openSkiesFolder().then(()=>false,()=>true)`)) throw new Error('untrusted origin opened skies folder');
+        if (!await win.webContents.executeJavaScript(`window.bunnyhopClient.quit().then(()=>false,()=>true)`) || win.isDestroyed()) throw new Error('untrusted origin quit the app');
         await win.webContents.executeJavaScript(`window.__untrustedSkies=[]; window.bunnyhopClient.onCustomSkies(v=>window.__untrustedSkies.push(v)); true`);
         await new Promise(resolve => setTimeout(resolve, 500));
         if (await win.webContents.executeJavaScript('window.__untrustedSkies.length')) throw new Error('untrusted origin got skies');
@@ -273,7 +298,7 @@ export function runSmoke({ app, win, mode, createSettingsWindow, gameLoadErrorUr
           }
           clearTimeout(deadline);
           process.stdout.write(`electron smoke: ${mode !== 'live' ? 'isolated hotkeys, kiosk, sender validation, ' : ''}trusted game IPC, microphone (audio only), run archive, settings bootstrap, vault${cssFile ? ', custom CSS' : ''}, custom skies (ArrayBuffers, updates, unsubscribe, folder reveal) and benchmark passed\n`);
-          app.quit();
+          await checkQuit(app, win, mode);
         } catch(error) { process.stderr.write(`electron smoke: ${error.message}\n`); app.exit(1); }
       });
     } catch(error) { process.stderr.write(`electron smoke: ${error.message}\n`); app.exit(1); }

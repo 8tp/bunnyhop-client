@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld('bunnyhopClient', Object.freeze({
   cacheContent: (hash, bytes) => ipcRenderer.invoke('client:cache-put', hash, bytes),
   getSettings: () => ipcRenderer.invoke('client:public-settings'),
   openSettings: () => ipcRenderer.invoke('client:open-settings'),
+  /* Exit game in the game's menus: the app closes its windows and quits. */
+  quit: () => ipcRenderer.invoke('client:quit'),
   setFullscreen: value => ipcRenderer.invoke('client:fullscreen', value === true),
   setPresence: (v={}) => ipcRenderer.send('client:presence', {kind:text(v.kind,16),mapId:text(v.mapId),mapName:text(v.mapName),mapImage:typeof v.mapImage === 'string' ? v.mapImage.slice(0,256) : null,style:text(v.style,32),mode:text(v.mode,16),startedAt:number(v.startedAt),room:room(v.room)}),
   resultSettled: archiveId => ipcRenderer.send('client:result-settled', text(archiveId,64)),
