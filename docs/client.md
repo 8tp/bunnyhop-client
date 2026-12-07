@@ -86,6 +86,10 @@ Maps and their shared textures, models and sounds are kept on disk after the fir
 
 The cache fills only with what you play. It skips files over 512 MB and stops writing when the disk would have less than 512 MB free. To clear it, quit the client and delete the `content-cache` folder.
 
+## Closing mid-run
+
+During a timed run, closing the window (its close button, Alt+F4, Cmd+W), quitting (Cmd+Q) or restarting from F10 asks "Leave the run?" first, as a browser tab asks "Leave site?". Stay keeps you in the run; Leave closes and the run isn't saved. Exit game in the game's menus asks its own question and then closes the client without a second one.
+
 ## Links
 
 Installed copies open these links:

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { settleWrites, WriteTracker } from '../quit.mjs';
+import { allowUnload, LEAVE_PROMPT, settleWrites, WriteTracker } from '../quit.mjs';
 
 const clock = () => {
   let t = 0;
@@ -46,4 +46,34 @@ test('quit never waits longer than the maximum', async () => {
   const r = await settleWrites(w, { min: 150, max: 1000, poll: 25, ...c });
   assert.equal(r.waited, 1000);
   assert.equal(r.pending, 1);
+});
+
+test('Exit game leaves without asking', () => {
+  let asked = 0;
+  assert.equal(allowUnload({ quitRequested: true, ask: () => { asked++; return 1; } }), true);
+  assert.equal(asked, 0);
+});
+
+test('a close mid-run asks once and leaves only on Leave', () => {
+  const seen = [];
+  assert.equal(allowUnload({ ask: p => { seen.push(p); return 0; } }), true);
+  assert.equal(allowUnload({ ask: p => { seen.push(p); return 1; } }), false);
+  assert.equal(seen.length, 2);
+  assert.ok(seen.every(p => p === LEAVE_PROMPT));
+});
+
+test('anything but Leave stays, and so does a dialog that fails', () => {
+  assert.equal(allowUnload({ ask: () => -1 }), false);
+  assert.equal(allowUnload({ ask: () => undefined }), false);
+  assert.equal(allowUnload({ ask: () => { throw new Error('window gone'); } }), false);
+});
+
+test('the question is plain: Leave or Stay, Stay by default and on Escape', () => {
+  assert.equal(LEAVE_PROMPT.message, 'Leave the run?');
+  assert.equal(LEAVE_PROMPT.detail, "The run you're on won't be saved.");
+  assert.deepEqual([...LEAVE_PROMPT.buttons], ['Leave', 'Stay']);
+  assert.equal(LEAVE_PROMPT.buttons[LEAVE_PROMPT.defaultId], 'Stay');
+  assert.equal(LEAVE_PROMPT.buttons[LEAVE_PROMPT.cancelId], 'Stay');
+  assert.doesNotMatch(`${LEAVE_PROMPT.message} ${LEAVE_PROMPT.detail}`, /[!—]/);
+  assert.ok(Object.isFrozen(LEAVE_PROMPT) && Object.isFrozen(LEAVE_PROMPT.buttons));
 });

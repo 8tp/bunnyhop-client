@@ -38,3 +38,30 @@ export async function settleWrites(tracker, { min = QUIT_WAIT.MIN_MS, max = QUIT
     await sleep(poll);
   }
 }
+
+/* Closing the game window, quitting the app (Cmd+Q, a settings restart) or
+   navigating away while the page holds a beforeunload guard: the game arms
+   one during a timed run. Without an answer from the app Electron cancels the
+   unload silently, so the window's close button did nothing mid-run. The app
+   asks instead, with one native question, and the unload goes ahead only on
+   Leave. Exit game in the game's menus never asks: the page asked its own
+   question first. */
+export const LEAVE_PROMPT = Object.freeze({
+  type: 'question',
+  message: 'Leave the run?',
+  detail: "The run you're on won't be saved.",
+  buttons: Object.freeze(['Leave', 'Stay']),
+  defaultId: 1,
+  cancelId: 1,
+  noLink: true,
+});
+
+/** True to let the unload go ahead. ask(prompt) shows LEAVE_PROMPT and returns the button index; a failure to ask keeps the run. */
+export function allowUnload({ quitRequested = false, ask }) {
+  if (quitRequested) return true;
+  try {
+    return ask(LEAVE_PROMPT) === 0;
+  } catch {
+    return false;
+  }
+}

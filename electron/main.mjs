@@ -56,7 +56,7 @@ import { BENCHMARK_SECONDS, BenchmarkStore, sanitizeBenchmark } from './benchmar
 import { applyPriority } from './process-priority.mjs';
 import { checkForUpdate, isReleasePage } from './update-check.mjs';
 import { installSmokeFixture, runSmoke } from './smoke.mjs';
-import { settleWrites, WriteTracker } from './quit.mjs';
+import { allowUnload, settleWrites, WriteTracker } from './quit.mjs';
 import { CUSTOM_CSS_STARTER, CustomCssWatcher, customCssName, sanitizeCustomCssPath } from './custom-css.mjs';
 import { CustomSkiesWatcher, ensureSkiesFolder } from './custom-skies.mjs';
 
@@ -147,7 +147,8 @@ if (smoke) app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 
 applyWindowsAppIdentity(app);
 app.enableSandbox();
-if (!app.requestSingleInstanceLock()) app.quit();
+const firstInstance = app.requestSingleInstanceLock();
+if (!firstInstance) app.quit();
 
 const version = app.getVersion();
 const clientValue = `${CLIENT_NAME}/${version}`.slice(0, 32);
@@ -159,6 +160,10 @@ let settingsWindow = null;
 const gameWrites = new WriteTracker();
 let quitRequested = false;
 let quitting = false;
+/* The writes have settled and the next will-quit may let the app go. */
+let writesSettled = false;
+/* F10's Restart: relaunch once the quit actually happens (will-quit). */
+let relaunchOnQuit = false;
 let discordClient = null;
 let discordStatus = { state: 'disabled' };
 let presenceTimer = null;
@@ -326,8 +331,14 @@ function createGameWindow() {
   });
   win.webContents.on('render-process-gone', () => { cancelPendingResultCapture(); queuePresence({kind:'menu'}); dialog.showMessageBox(win,{type:'error',message:'The game stopped unexpectedly.',buttons:['Reload game','Close'],defaultId:0}).then(({response}) => response===0 ? win.loadURL(gameUrl({client:clientValue})).catch(()=>{}) : win.close()); });
   win.webContents.on('did-finish-load', raiseProcessPriority);
-  // Exit game: a beforeunload handler doesn't cancel a quit the page asked for.
-  win.webContents.on('will-prevent-unload', (event) => { if (quitRequested) event.preventDefault(); });
+  /* The page's beforeunload guard (a timed run) held a close, a quit or a
+     navigation. Ask (quit.mjs); preventDefault lets the unload go ahead.
+     Exit game never asks: the page asked first and dropped its guard. Stay
+     cancels everything the unload was part of, a quit and a restart too. */
+  win.webContents.on('will-prevent-unload', (event) => {
+    if (allowUnload({ quitRequested, ask: prompt => dialog.showMessageBoxSync(win, prompt) })) event.preventDefault();
+    else relaunchOnQuit = false;
+  });
   win.on('closed', () => { if (gameWindow === win) gameWindow = null; });
   win.loadURL(gameUrl({
     client: clientValue,
@@ -494,6 +505,7 @@ async function quitWhenSent() {
   if (quitting) return;
   quitting = true;
   await settleWrites(gameWrites);
+  writesSettled = true;
   app.quit();
 }
 
@@ -869,7 +881,8 @@ function installIpc() {
   });
   ipcMain.handle('settings:relaunch', (event) => {
     requireSettingsSender(event);
-    app.relaunch();
+    /* app.relaunch() waits for will-quit: Stay on the leave question cancels the quit, and must cancel the restart too. */
+    relaunchOnQuit = true;
     app.quit();
     return { relaunching: true };
   });
@@ -967,11 +980,23 @@ app.on('open-url', (event, url) => {
   if (app.isReady()) navigateDeepLink(target);
   else pendingDeepLinkTarget = target;
 });
-app.on('before-quit', () => {
+/* Cmd+Q, the macOS menu's Quit and F10's Restart call app.quit(), which
+   closes the windows first; the game's leave question can still cancel it.
+   So nothing is torn down before will-quit, which comes only once every window
+   has closed. The first will-quit waits for the game's writes in flight (as a
+   window close does, window-all-closed) and quits again. */
+app.on('will-quit', (event) => {
+  /* A second launch only hands its arguments over and goes. */
+  if (!writesSettled && firstInstance) {
+    event.preventDefault();
+    quitWhenSent();
+    return;
+  }
   localStatusWriter.stop();
   customCss.close();
   customSkies.close();
   cancelPendingResultCapture();
   stopDiscord();
+  if (relaunchOnQuit) app.relaunch();
 });
 app.on('window-all-closed', () => { quitWhenSent(); });

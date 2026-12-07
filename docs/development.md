@@ -21,7 +21,7 @@ On macOS, every unsigned build gets a new ad hoc signature, so a rebuilt app may
 | `npm run check` | Syntax-check every script |
 | `npm test` | Unit tests, including a fake Discord IPC server |
 | `npm run verify` | Both of the above |
-| `npm run electron:smoke` | Launch the real app against a fixture game page and check the bridge, vault, custom CSS, settings window and benchmark round trip |
+| `npm run electron:smoke` | Launch the real app against a fixture game page and check the bridge, vault, custom CSS, settings window, benchmark round trip and Exit game; then two short runs for the leave question (close the window, then quit the app, mid-run). `BUNNYHOP_SMOKE=close` (or `close-app`) runs just one |
 | `npm run electron:pack` | Build the unpacked app into `dist/electron` |
 | `npm run electron:packaged-smoke` | The smoke test against that packaged build |
 | `npm run electron:gpu` | Print what Chromium reports about the GPU |
@@ -50,6 +50,7 @@ Everything lives in `electron/`.
 | `diagnostics.mjs` | Displays, GPU and the support report |
 | `update-check.mjs` | The signed update notice |
 | `process-priority.mjs` | Windows process priority |
+| `quit.mjs` | Quitting after the game's last writes, and the leave question when a close would end a run |
 | `smoke.mjs` | The smoke-test harness (never runs in a release build) |
 
 Tests are in `electron/test/`. The release scripts are in `scripts/`.

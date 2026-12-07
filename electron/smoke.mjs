@@ -185,6 +185,81 @@ async function checkGameHotkeys(win, { refused = false, settingsOnly = false } =
   }
 }
 
+/* The leave question (main.mjs will-prevent-unload, quit.mjs). The smoke
+   answers it in place of the player: dialog.showMessageBoxSync is replaced,
+   and every question it is asked is kept with its parent window. */
+const leaveAsks = [];
+let leaveAnswer = 1;
+function answerLeave(answer) {
+  leaveAnswer = answer;
+  dialog.showMessageBoxSync = (parent, options) => {
+    leaveAsks.push({ parent, options });
+    return leaveAnswer;
+  };
+}
+
+const LEAVE_GUARD = `
+  addEventListener('beforeunload', e => { e.preventDefault(); e.returnValue = ''; });
+  addEventListener('pagehide', () => navigator.sendBeacon('/api/smoke-leave', 'bye'));
+  true
+`;
+
+/* Close mid-run ('close': the window's close button; 'close-app': Cmd+Q or
+   F10's Restart, app.quit()). The page holds a beforeunload guard, as the
+   game does in a timed run:
+   1. close the window, answer Stay: the window stays;
+   2. app.quit(), answer Stay: the window stays and the app doesn't quit;
+   3. reload, answer Leave: the page reloads (navigation asks the same);
+   4. close or quit, answer Leave: the app quits, asked once more, after the
+      page's pagehide beacon has gone; run-smoke.mjs checks the exit code. */
+function runCloseSmoke({ app, win, mode }) {
+  const fail = message => { process.stderr.write(`electron smoke: ${message}\n`); app.exit(1); };
+  const deadline = setTimeout(() => fail('close smoke timeout'), 30000);
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  let quit = false;
+  app.on('quit', () => { quit = true; });
+  const expectAsked = (count, step) => {
+    if (leaveAsks.length !== count) throw new Error(`${step}: asked ${leaveAsks.length} times, expected ${count}`);
+    const { parent, options } = leaveAsks.at(-1);
+    if (parent !== win) throw new Error(`${step}: the question is not parented to the game window`);
+    if (options.message !== 'Leave the run?' || options.detail !== "The run you're on won't be saved." || options.buttons.join() !== 'Leave,Stay' || options.defaultId !== 1 || options.cancelId !== 1) throw new Error(`${step}: wrong question`);
+  };
+  win.webContents.once('dom-ready', async () => {
+    try {
+      await win.webContents.executeJavaScript(LEAVE_GUARD, true);
+      answerLeave(1);
+      win.close();
+      await wait(500);
+      if (win.isDestroyed()) throw new Error('Stay on close: the window closed');
+      expectAsked(1, 'Stay on close');
+      app.quit();
+      await wait(500);
+      if (win.isDestroyed() || quit) throw new Error('Stay on quit: the app quit');
+      expectAsked(2, 'Stay on quit');
+      answerLeave(0);
+      fixtureWrites.length = 0;
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('Leave on reload: no reload')), 5000);
+        win.webContents.once('did-finish-load', () => { clearTimeout(t); resolve(); });
+        win.webContents.reload();
+      });
+      if (win.isDestroyed()) throw new Error('Leave on reload: the window closed');
+      expectAsked(3, 'Leave on reload');
+      if (!fixtureWrites.includes('/api/smoke-leave')) throw new Error('Leave on reload: the page did not unload');
+      await win.webContents.executeJavaScript(LEAVE_GUARD, true);
+      fixtureWrites.length = 0;
+      app.once('quit', () => {
+        clearTimeout(deadline);
+        if (BrowserWindow.getAllWindows().length) return fail('Leave: windows left open at quit');
+        if (leaveAsks.length !== 4) return fail(`Leave: asked ${leaveAsks.length} times, expected 4`);
+        if (!fixtureWrites.includes('/api/smoke-leave')) return fail('Leave: pagehide beacon cut off by the quit');
+        process.stdout.write(`electron smoke: leave question on ${mode === 'close' ? 'window close' : 'app quit'} passed (Stay keeps the window and the app, Leave reloads and quits, beacon sent first)\n`);
+      });
+      if (mode === 'close') win.close(); else app.quit();
+    } catch (error) { fail(error.message); }
+  });
+}
+
 /* Exit game: the game page asks the app to quit while the settings window is
    open and its own beforeunload handler would hold the page. Both windows
    close, the page's pagehide beacon reaches the game origin before the app
@@ -192,9 +267,11 @@ async function checkGameHotkeys(win, { refused = false, settingsOnly = false } =
 async function checkQuit(app, win, mode) {
   const fail = message => { process.stderr.write(`electron smoke: ${message}\n`); app.exit(1); };
   const stuck = setTimeout(() => fail('quit did not quit'), 10000);
+  answerLeave(1);
   app.once('will-quit', () => {
     clearTimeout(stuck);
     if (BrowserWindow.getAllWindows().length) return fail('windows left open at quit');
+    if (leaveAsks.length) return fail('Exit game asked the leave question');
     if (mode !== 'live' && !fixtureWrites.includes('/api/smoke-leave')) return fail('pagehide beacon cut off by the quit');
     process.stdout.write(`electron smoke: quit from the game page passed${mode !== 'live' ? ' (beacon sent first)' : ''}\n`);
   });
@@ -208,6 +285,7 @@ async function checkQuit(app, win, mode) {
 export function runSmoke({ app, win, mode, createSettingsWindow, gameLoadErrorUrl }) {
   // 'hold': the live site in hidden windows with the synthetic microphone, no checks, for a harness on the DevTools port.
   if (mode === 'hold') return;
+  if (mode === 'close' || mode === 'close-app') return runCloseSmoke({ app, win, mode });
   const cssFile = smokeCustomCss();
   const deadline = setTimeout(() => { process.stderr.write('electron smoke: timeout\n'); app.exit(1); }, 45000);
   win.webContents.once('dom-ready', async () => {
