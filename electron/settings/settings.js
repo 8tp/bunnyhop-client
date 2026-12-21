@@ -355,6 +355,7 @@ api.onCustomCssStatus(customCss);
       option.textContent = `${display.label}${display.frequency ? `, ${display.frequency} Hz` : ''}`;
       $('#displays').append(option);
     }
+    if (boot.platform && boot.platform !== 'win32') $('#s-backend option[value="d3d11"]').remove();
     if (boot.version) $('#version').textContent = `v${boot.version}`;
     fill(boot.settings, boot.requiresRestart);
     discord(boot.discord);

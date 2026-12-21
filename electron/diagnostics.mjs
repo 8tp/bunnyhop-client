@@ -32,7 +32,10 @@ export function chooseDisplay(displays, settings, primaryDisplay) {
     if (exact) return exact;
   }
   if (settings.preferredDisplay === 'highest-refresh' || settings.preferHighestRefresh) {
-    return [...displays].sort((a, b) => finite(b.displayFrequency) - finite(a.displayFrequency))[0];
+    /* The primary one unless another is really faster: 143.97 and 144 Hz are the same. */
+    const fastest = [...displays].sort((a, b) => finite(b.displayFrequency) - finite(a.displayFrequency))[0];
+    const primary = displays.find((display) => display.id === primaryDisplay?.id);
+    return primary && finite(fastest.displayFrequency) - finite(primary.displayFrequency) < 1 ? primary : fastest;
   }
   return primaryDisplay ?? displays[0];
 }

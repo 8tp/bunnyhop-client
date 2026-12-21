@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildFlags } from '../policy.mjs';
-import { SETTINGS_VERSION, applyPreset, resolveLaunchSettings, sanitizeSettings } from '../settings.mjs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SETTINGS_VERSION, applyPreset, loadSettings, resolveLaunchSettings, sanitizeSettings, saveSettings } from '../settings.mjs';
 
 test('a saved version 1 Competitive profile moves off the browser-wide uncap', () => {
   const v1 = { version: 1, profile: 'competitive', windowMode: 'fullscreen', uncap: true, gpuTweaks: true, processPriority: 'high', discordRichPresence: true };
@@ -32,7 +35,7 @@ test('profiles: no uncap anywhere, Competitive raises priority, Compatibility ad
   assert.equal(applyPreset({}, 'competitive').processPriority, 'above-normal');
   assert.equal(applyPreset({}, 'balanced').processPriority, 'normal');
   assert.deepEqual(buildFlags(applyPreset({}, 'compatibility')), []);
-  assert.deepEqual(buildFlags({ gpuBackend: 'd3d11', pinDeviceScale: true }), ['--use-angle=d3d11', '--force-device-scale-factor=1']);
+  assert.deepEqual(buildFlags({ gpuBackend: 'd3d11', pinDeviceScale: true }, 'win32'), ['--use-angle=d3d11', '--force-device-scale-factor=1']);
 });
 
 test('command-line overrides apply for one launch', () => {
@@ -49,4 +52,27 @@ test('Discord presence is on by default and turned on once for older files', () 
   assert.equal(sanitizeSettings({ version: 2, discordRichPresence: false, privacyMode: true }).privacyMode, true);
   assert.equal(sanitizeSettings({ version: 2, profile: 'competitive', uncap: true }).uncap, true);
   assert.equal(sanitizeSettings({ version: SETTINGS_VERSION, discordRichPresence: false }).discordRichPresence, false);
+});
+
+test('a save that fails leaves the old settings whole and nothing beside them', (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'bunnyhop-settings-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'client-settings.json');
+  saveSettings(file, { ...sanitizeSettings(), windowMode: 'windowed' });
+  assert.equal(loadSettings(file).windowMode, 'windowed');
+  assert.deepEqual(readdirSync(dir), ['client-settings.json']);
+  mkdirSync(`${file}.tmp`); // the write can't start
+  assert.throws(() => saveSettings(file, { ...sanitizeSettings(), windowMode: 'kiosk' }));
+  assert.equal(loadSettings(file).windowMode, 'windowed');
+});
+
+test('a first launch is the Balanced profile it says it is', () => {
+  assert.deepEqual(sanitizeSettings(), applyPreset({}, 'balanced'));
+});
+
+test('a GPU backend is only asked for where it exists', () => {
+  assert.deepEqual(buildFlags({ gpuBackend: 'd3d11' }, 'win32'), ['--use-angle=d3d11']);
+  for (const platform of ['linux', 'darwin']) assert.deepEqual(buildFlags({ gpuBackend: 'd3d11' }, platform), []);
+  assert.deepEqual(buildFlags({ gpuBackend: 'vulkan' }, 'linux'), ['--use-angle=vulkan']);
+  assert.deepEqual(buildFlags({ gpuBackend: 'opengl' }, 'darwin'), ['--use-angle=gl']);
 });

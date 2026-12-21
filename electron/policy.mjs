@@ -46,13 +46,15 @@ export function gameUrl({ url = 'https://bunnyhop.lol/', client = null } = {}) {
    lifts the limit for the whole browser instead, page, HUD and compositor
    included, with nothing holding frames back, so it stays an experiment and
    no profile turns it on. */
-export function buildFlags({ uncap = false, preferDiscreteGpu = false, gpuBackend = 'auto', pinDeviceScale = false } = {}) {
+export function buildFlags({ uncap = false, preferDiscreteGpu = false, gpuBackend = 'auto', pinDeviceScale = false } = {}, platform = process.platform) {
   const flags = [];
   if (uncap) flags.push('--disable-frame-rate-limit', '--disable-gpu-vsync');
   // Laptops with two GPUs otherwise may run the game on the integrated one.
   if (preferDiscreteGpu) flags.push('--force_high_performance_gpu');
   const backend = { d3d11: 'd3d11', vulkan: 'vulkan', opengl: 'gl' }[gpuBackend];
-  if (backend) flags.push(`--use-angle=${backend}`);
+  // One the system doesn't have would leave the game without WebGL.
+  const missing = gpuBackend === 'd3d11' && platform !== 'win32';
+  if (backend && !missing) flags.push(`--use-angle=${backend}`);
   if (pinDeviceScale) flags.push('--force-device-scale-factor=1');
   return flags;
 }

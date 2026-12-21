@@ -33,6 +33,7 @@ import {
   defaultSettingsPath,
   loadSettings,
   resolveLaunchSettings,
+  sanitizeSettings,
   saveSettings,
 } from './settings.mjs';
 import { ContentCache } from './content-cache.mjs';
@@ -335,11 +336,19 @@ function createGameWindow(target = undefined) {
   return win;
 }
 
+/* Settings the client saves by itself, as the window closes or changes. A disk
+   that takes no writes must not stop that with an error; F10 says so when a
+   change there can't be saved. */
+function keepSettings(next) {
+  try { saveSettings(settingsFile, next); } catch (error) { console.warn('[client] settings not saved', error.message); }
+  currentSettings = withRuntimeOverrides(sanitizeSettings(next));
+}
+
 /* The window's own place, never the fullscreen one. */
 function rememberWindow(win) {
   if (smoke || win.isDestroyed()) return;
   const bounds = win.isFullScreen() ? null : win.getNormalBounds();
-  currentSettings = withRuntimeOverrides(saveSettings(settingsFile, settingsAfterWindowClose(currentSettings, bounds)));
+  keepSettings(settingsAfterWindowClose(currentSettings, bounds));
 }
 
 function setGameFullscreen(fullscreen) {
@@ -347,7 +356,7 @@ function setGameFullscreen(fullscreen) {
   if (fullscreen) rememberWindow(gameWindow);
   if (!smoke) {
     const next = settingsAfterFullscreenAction(currentSettings,{fullscreen,launchMode:windowPreferenceMode,cliMode:cliOverrides().windowMode});
-    if (next !== currentSettings) { currentSettings = withRuntimeOverrides(saveSettings(settingsFile,next)); windowPreferenceMode = next.windowMode; }
+    if (next !== currentSettings) { keepSettings(next); windowPreferenceMode = next.windowMode; }
   }
   gameWindow.setFullScreen(fullscreen);
 }
@@ -811,6 +820,7 @@ function installIpc() {
     requireSettingsSender(event);
     return {
       version,
+      platform: process.platform,
       settings: currentSettings,
       displays: publicDisplays(screen.getAllDisplays()),
       requiresRestart: needsRestart(),
@@ -956,7 +966,8 @@ app.whenReady().then(async () => {
   configureSession(session.defaultSession);
   if (smoke && smoke !== 'live' && smoke !== 'hold') installSmokeFixture(protocol);
   installIpc();
-  ensureVaults();
+  /* The game runs without its extras: with the run vault's folder blocked, startup used to end here with no window at all. */
+  try { ensureVaults(); } catch (error) { console.warn('[client] run vault unavailable', error.message); }
   customCss.watch(currentSettings.customCssPath);
   app.on('certificate-error', (_event, _contents, _url, _error, _certificate, callback) => callback(false));
   if (app.isPackaged && !smoke) {
@@ -984,6 +995,12 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (!gameWindow && !quitting && !quitRequested) createGameWindow();
   });
+}).catch((error) => {
+  console.warn('[client] could not start', error.stack);
+  // A running process without a window only blocks the next start.
+  if (gameWindow) return;
+  dialog.showErrorBox('Bunnyhop could not start', error.message);
+  app.exit(1);
 });
 
 app.on('open-url', (event, url) => {
