@@ -443,6 +443,7 @@ export function runSmoke({ app, win, mode, launch, createSettingsWindow }) {
             const runs=await window.bunnyhopSettings.listVault();
             if(!runs.some(r=>r.mapId==='bhop_smoke' && r.timeMs===1234 && r.verified===false)) throw new Error('archive not visible');
             if(!document.querySelector('#settings-form')) throw new Error('settings form absent');
+            if(!document.querySelector('#cache-clear') || document.querySelector('#cache-size')?.textContent!=='1 MB') throw new Error('saved maps size missing');
             if(!document.querySelector('#skies-open') || typeof window.bunnyhopSettings.openSkiesFolder!=='function') throw new Error('skies folder action absent');
             if(${mode !== 'live'}) {
               if(!b.benchmark?.ready) throw new Error('benchmark not offered');
@@ -452,7 +453,13 @@ export function runSmoke({ app, win, mode, launch, createSettingsWindow }) {
               if(list[0]?.frames!==900 || list[0]?.map!=='bhop_smoke' || list[0]?.launch?.profile!=='balanced') throw new Error('benchmark result not saved');
             }
           })()`);
+          if (mode !== 'live') {
+            const loaded = new Promise((resolve, reject) => { win.webContents.once('did-finish-load', resolve); setTimeout(() => reject(new Error('F10 did not reload the game')), 5000); });
+            await settings.webContents.executeJavaScript(`document.querySelector('#reload-game').click()`);
+            await loaded;
+          }
           if (process.env.BUNNYHOP_SMOKE_SCREENSHOT) {
+            await settings.webContents.executeJavaScript(`document.querySelector('#${/^[a-z]+$/.test(process.env.BUNNYHOP_SMOKE_SECTION || '') ? process.env.BUNNYHOP_SMOKE_SECTION : 'performance'}').scrollIntoView()`);
             await new Promise(resolve => setTimeout(resolve,500));
             writeFileSync(process.env.BUNNYHOP_SMOKE_SCREENSHOT,(await settings.capturePage()).toPNG());
           }

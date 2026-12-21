@@ -1023,6 +1023,15 @@ function installIpc() {
     const error = await shell.openPath(vaultRoot);
     return { opened: error === '', error };
   });
+  ipcMain.handle('settings:reload-game', (event) => {
+    requireSettingsSender(event);
+    if (!gameWindow || gameWindow.isDestroyed()) return { reloaded: false };
+    gameWindow.focus();
+    // From the client's own page (site down, slow) to the game it stands in for.
+    if (loadErrorPage !== null && gameWindow.webContents.getURL() === loadErrorPage) gameWindow.loadURL(siteRetry.target).catch(() => {});
+    else gameWindow.webContents.reload();
+    return { reloaded: true };
+  });
   ipcMain.handle('settings:cache-size', async (event) => { requireSettingsSender(event); return { bytes: await contentCache.size() }; });
   ipcMain.handle('settings:cache-clear', async (event) => { requireSettingsSender(event); await contentCache.clear(); return { bytes: await contentCache.size() }; });
   ipcMain.handle('settings:open-update', (event) => { requireSettingsSender(event); return openUpdatePage(); });

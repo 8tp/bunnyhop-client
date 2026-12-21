@@ -320,6 +320,7 @@ const ACTIONS = {
   'export-report': [() => api.exportReport(), 'Report saved.'],
   'open-update': [() => api.openUpdate(), null],
   relaunch: [() => api.relaunch(), null],
+  'reload-game': [() => api.reloadGame(), null],
   'css-choose': [() => api.chooseCustomCss(), null],
   'css-new': [() => api.newCustomCss(), null],
   'css-clear': [() => api.clearCustomCss(), null],
