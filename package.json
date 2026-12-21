@@ -32,11 +32,11 @@
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",
-    "electron": "45.6.1",
+    "electron": "45.8.2",
     "electron-builder": "26.18.1"
   },
   "allowScripts": {
-    "electron@45.6.1": true,
+    "electron@45.8.2": true,
     "esbuild@0.28.2": true
   },
   "homepage": "https://bunnyhop.lol",
