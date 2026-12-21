@@ -12,6 +12,7 @@ import {
   shell,
 } from 'electron';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -59,6 +60,9 @@ import { applyPriority } from './process-priority.mjs';
 import { checkForUpdate, installerUrl, isReleasePage, packageKind } from './update-check.mjs';
 import { installSmokeFixture, runSmoke } from './smoke.mjs';
 import { allowUnload, settleWrites, WriteTracker } from './quit.mjs';
+import { ClientLog } from './client-log.mjs';
+import { loadErrorUrl, SiteRetry, SLOW_LOAD_MS } from './load-error.mjs';
+import { backendPrompt, CrashRecovery, HANG_PROMPT } from './recovery.mjs';
 import { CUSTOM_CSS_STARTER, CustomCssWatcher, customCssName, sanitizeCustomCssPath } from './custom-css.mjs';
 import { CustomSkiesWatcher, ensureSkiesFolder } from './custom-skies.mjs';
 
@@ -76,6 +80,10 @@ const releaseBuild = isReleaseBuild();
 const smoke = !releaseBuild && process.env.BUNNYHOP_SMOKE ? process.env.BUNNYHOP_SMOKE : null;
 app.setName('Bunnyhop');
 app.setPath('userData', smoke && process.env.BUNNYHOP_SETTINGS_FILE ? path.join(path.dirname(process.env.BUNNYHOP_SETTINGS_FILE), 'profile') : path.join(app.getPath('appData'), 'Bunnyhop'));
+/* Warnings go to a small file too (client-log.mjs): a packaged Windows app has no console. */
+const clientLog = new ClientLog(path.join(app.getPath('userData'), 'logs', 'client.log'));
+const warnToConsole = console.warn;
+console.warn = (...args) => { warnToConsole(...args); clientLog.write(...args); };
 const here = path.dirname(fileURLToPath(import.meta.url));
 const settingsRoot = path.join(here, 'settings');
 const settingsUrl = 'bunnyhop-settings://app/index.html';
@@ -91,10 +99,6 @@ const skiesFolder = path.join(app.getPath('userData'), 'Skies');
    tokens), so a window never flashes a different black before the first
    paint. The settings sheet is drawn on the same ground. */
 const GAME_BACKGROUND = '#101318';
-/* Only this client-owned error page may use hotkeys without a game origin.
-   Its preload still runs when the network is down; other game IPC stays refused. */
-const GAME_LOAD_ERROR_HTML = '<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content="default-src \'none\'; style-src \'unsafe-inline\'"><style>body{background:#101318;color:#e6e9ef;font:18px system-ui;padding:12vh 12vw}a{color:#ffb43a}</style><h1>Bunnyhop could not load.</h1><p>Check your connection, then try again.</p><p><a href="https://bunnyhop.lol/">Retry Bunnyhop</a></p><p>F10 opens client settings and diagnostics.</p>';
-const GAME_LOAD_ERROR_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(GAME_LOAD_ERROR_HTML);
 const RESTART_KEYS = Object.freeze([
   'windowMode', 'uncap', 'preferDiscreteGpu', 'gpuBackend', 'pinDeviceScale',
   'processPriority', 'preferredDisplay', 'preferHighestRefresh',
@@ -287,6 +291,118 @@ function selectedDisplay() {
   return chooseDisplay(screen.getAllDisplays(), startupSettings, screen.getPrimaryDisplay());
 }
 
+/* The client's own page while bunnyhop.lol can't be opened (load-error.mjs).
+   Only this exact address may use hotkeys without a game origin: its preload
+   still runs with the network down, and other game IPC stays refused. */
+let loadErrorPage = null;
+
+function showLoadError(win, details) {
+  if (win.isDestroyed()) return;
+  loadErrorPage = loadErrorUrl(details);
+  win.loadURL(loadErrorPage).catch(() => {});
+  siteRetry.target = details.target;
+  siteRetry.start();
+}
+
+/* A HEAD of the home page, past every cache: any answer but a server error will do. */
+const siteRetry = new SiteRetry({
+  probe: async () => (await net.fetch(gameUrl(), { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(8_000) })).status < 500,
+  onReady: () => {
+    if (gameWindow && !gameWindow.isDestroyed() && gameWindow.webContents.getURL() === loadErrorPage) gameWindow.loadURL(siteRetry.target).catch(() => {});
+  },
+});
+
+function watchGameLoads(win) {
+  const { webContents } = win;
+  let slow = null;
+  const settled = () => { clearTimeout(slow); slow = null; };
+  // What the window shows. getURL() answers with the page still being loaded.
+  let shown = '';
+  webContents.on('did-start-navigation', ({ url, isMainFrame, isSameDocument }) => {
+    if (!isMainFrame || isSameDocument || !isGameUrl(url)) return;
+    settled();
+    siteRetry.stop();
+    /* Only with nothing on screen: a page that is up stays up while the next one loads. */
+    if (shown && shown !== loadErrorPage) return;
+    slow = setTimeout(() => {
+      console.warn('[client] the game is slow to answer', url);
+      showLoadError(win, { kind: 'slow', target: url });
+    }, SLOW_LOAD_MS);
+  });
+  webContents.on('did-navigate', (_event, url, status) => {
+    settled();
+    shown = url;
+    if (status < 500 || !isGameUrl(url)) return;
+    console.warn('[client] the game answered with', status, url);
+    showLoadError(win, { kind: 'server', status, target: url });
+  });
+  webContents.on('did-fail-load', (_event, code, description, url, mainFrame) => {
+    if (!mainFrame) return;
+    settled();
+    // -3 is a load another one replaced.
+    if (code === -3 || !isAllowedNavigation(url)) return;
+    console.warn('[client] game load failed', code, description);
+    showLoadError(win, { kind: 'offline', target: isGameUrl(url) ? url : gameUrl({ client: clientValue }) });
+  });
+  win.on('closed', () => { settled(); siteRetry.stop(); });
+}
+
+/* A page that crashed, hung or got no GPU (recovery.mjs). */
+function watchGameHealth(win) {
+  const { webContents } = win;
+  const recovery = new CrashRecovery();
+  const ask = async (prompt, options = {}) => {
+    try { return (await dialog.showMessageBox(win, { ...prompt, ...options })).response; } catch { return prompt.cancelId; }
+  };
+  webContents.on('render-process-gone', async (_event, { reason, exitCode }) => {
+    hang?.abort();
+    cancelPendingResultCapture();
+    queuePresence({ kind: 'menu' });
+    const home = gameUrl({ client: clientValue });
+    const url = isGameUrl(webContents.getURL()) ? webContents.getURL() : home;
+    if (reloading) {
+      reloading = false;
+      win.loadURL(url).catch(() => {});
+      return;
+    }
+    const crash = recovery.crashed({ reason, url, home });
+    if (!crash) return;
+    console.warn('[client] game page gone', reason, exitCode, url);
+    const response = await ask(crash.prompt);
+    if (win.isDestroyed()) return;
+    if (response === 0) win.loadURL(crash.target).catch(() => {}); else win.close();
+  });
+
+  /* Chromium reports a page that hasn't taken an input event for 30 seconds. */
+  let hang = null;
+  let reloading = false;
+  win.on('unresponsive', async () => {
+    if (hang) return;
+    hang = new AbortController();
+    const { signal } = hang;
+    console.warn('[client] game page not responding', webContents.getURL());
+    const response = await ask(HANG_PROMPT, { signal });
+    hang = null;
+    if (response !== 1 || signal.aborted || win.isDestroyed()) return;
+    // The page can't be asked to go; its process ends, and render-process-gone opens it again.
+    reloading = true;
+    webContents.forcefullyCrashRenderer();
+  });
+  win.on('responsive', () => {
+    if (hang) console.warn('[client] game page responding again');
+    hang?.abort();
+  });
+
+  webContents.once('did-finish-load', async () => {
+    const prompt = backendPrompt({ gpuBackend: startupSettings.gpuBackend, webgl: app.getGPUFeatureStatus().webgl });
+    if (!prompt) return;
+    console.warn('[client] no WebGL with GPU backend', startupSettings.gpuBackend);
+    if (await ask(prompt) !== 0) return;
+    keepSettings({ ...currentSettings, gpuBackend: 'auto' });
+    restartClient();
+  });
+}
+
 /** Opens the game, on target when a link started the app. */
 function createGameWindow(target = undefined) {
   const display = selectedDisplay();
@@ -317,13 +433,9 @@ function createGameWindow(target = undefined) {
   win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) { cancelPendingResultCapture(); queuePresence({kind:'menu'}); setBenchmark(false, false); customCssReady = false; customSkiesReady = false; customSkiesGeneration++; }
   });
-  if (smoke) runSmoke({ app, win, mode: smoke, launch: startupSettings, createSettingsWindow, gameLoadErrorUrl: GAME_LOAD_ERROR_URL });
-  win.webContents.on('did-fail-load', (_event, code, description, url, mainFrame) => {
-    if (!mainFrame || code === -3 || smoke || !isAllowedNavigation(url)) return;
-    win.loadURL(GAME_LOAD_ERROR_URL).catch(()=>{});
-    console.warn('[client] game load failed', code, description);
-  });
-  win.webContents.on('render-process-gone', () => { cancelPendingResultCapture(); queuePresence({kind:'menu'}); dialog.showMessageBox(win,{type:'error',message:'The game stopped unexpectedly.',buttons:['Reload game','Close'],defaultId:0}).then(({response}) => response===0 ? win.loadURL(gameUrl({client:clientValue})).catch(()=>{}) : win.close()); });
+  if (smoke) runSmoke({ app, win, mode: smoke, launch: startupSettings, createSettingsWindow, showLoadError: details => showLoadError(win, details) });
+  watchGameLoads(win);
+  watchGameHealth(win);
   win.webContents.on('did-finish-load', raiseProcessPriority);
   /* The game's window is the app: settings and pages opened beside it go with
      it. One left behind kept the app running with no game, and starting
@@ -518,6 +630,12 @@ function requestQuit() {
   else quitWhenSent();
 }
 
+/* app.relaunch() waits for will-quit: Stay on the leave question cancels the quit, and must cancel the restart too. */
+function restartClient() {
+  relaunchOnQuit = true;
+  app.quit();
+}
+
 /* The last window closed: quit once the game's writes in flight are done (quit.mjs, a second at most). */
 async function quitWhenSent() {
   if (quitting) return;
@@ -675,7 +793,7 @@ async function diagnostics() {
   /* The CSS file's name only: a full path would carry the account name. */
   const settings = { ...currentSettings, customCssPath: currentSettings.customCssPath ? customCssName(currentSettings.customCssPath) : null };
   const report = await collectDiagnostics({ app, screen, settings });
-  return { ...report, discord: discordStatus, requiresRestart: needsRestart() };
+  return { ...report, discord: discordStatus, requiresRestart: needsRestart(), log: clientLog.tail() };
 }
 
 async function exportReport() {
@@ -904,9 +1022,7 @@ function installIpc() {
   });
   ipcMain.handle('settings:relaunch', (event) => {
     requireSettingsSender(event);
-    /* app.relaunch() waits for will-quit: Stay on the leave question cancels the quit, and must cancel the restart too. */
-    relaunchOnQuit = true;
-    app.quit();
+    restartClient();
     return { relaunching: true };
   });
   ipcMain.handle('client:fullscreen', (event, value) => { requireGameSender(event); if (typeof value !== 'boolean') throw new Error('invalid fullscreen'); setGameFullscreen(value); return gameWindow.isFullScreen(); });
@@ -917,7 +1033,7 @@ function installIpc() {
     try {
       const localErrorPage = gameWindow && !gameWindow.isDestroyed()
         && event.sender === gameWindow.webContents && event.senderFrame === event.sender.mainFrame
-        && event.senderFrame?.url === GAME_LOAD_ERROR_URL;
+        && loadErrorPage !== null && event.senderFrame?.url === loadErrorPage;
       if (!localErrorPage) requireGameSender(event);
       if (key === 'F10') createSettingsWindow();
       if (key === 'F9') captureGameWindow().catch((error) => console.warn('[client] capture failed', error.message));
@@ -962,6 +1078,7 @@ app.whenReady().then(async () => {
      window over the running one. */
   if (!firstInstance) return;
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+  clientLog.write('[client] started', version, 'electron', process.versions.electron, os.platform(), os.release(), process.arch, startupSettings.profile, startupSettings.gpuBackend);
   configureSettingsProtocol();
   configureSession(session.defaultSession);
   if (smoke && smoke !== 'live' && smoke !== 'hold') installSmokeFixture(protocol);
@@ -976,7 +1093,11 @@ app.whenReady().then(async () => {
        and the client is closed; the join itself arrives over RPC once it runs. */
     app.setAsDefaultProtocolClient(`discord-${BUNNYHOP_DISCORD_APPLICATION_ID}`);
   }
-  app.on('child-process-gone', (_event, details) => { if (details.type === 'GPU') setTimeout(raiseProcessPriority, 2_000); });
+  app.on('child-process-gone', (_event, details) => {
+    if (details.reason === 'clean-exit') return;
+    console.warn('[client] process gone', details.type, details.name || '', details.reason, details.exitCode);
+    if (details.type === 'GPU') setTimeout(raiseProcessPriority, 2_000);
+  });
 
   app.on('second-instance', (_event, argv) => {
     if (quitting || quitRequested) return;

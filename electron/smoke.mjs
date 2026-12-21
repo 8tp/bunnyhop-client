@@ -12,12 +12,15 @@ import { isGameUrl } from './policy.mjs';
 
 /* The game's writes the fixture received (POST paths), for the quit check. */
 const fixtureWrites = [];
+/* The fixture answers 503 while this is on: the site is down. */
+let fixtureDown = false;
 
 /** The fixture answers every game URL, so no smoke run touches the live site unless mode is 'live' or 'hold'. */
 export function installSmokeFixture(protocol) {
   protocol.handle('https', request => {
     if (!isGameUrl(request.url)) return new Response('Refused',{status:403});
-    if (request.method !== 'GET') { fixtureWrites.push(new URL(request.url).pathname); return new Response(null,{status:204}); }
+    if (fixtureDown) return new Response('down',{status:503});
+    if (request.method !== 'GET' && request.method !== 'HEAD') { fixtureWrites.push(new URL(request.url).pathname); return new Response(null,{status:204}); }
     return new Response('<!doctype html><title>Bunnyhop integration fixture</title><h1>Bunnyhop</h1>',{headers:{'Content-Type':'text/html'}});
   });
 }
@@ -205,6 +208,37 @@ async function checkGameHotkeys(win, { launch, refused = false, settingsOnly = f
   }
 }
 
+/* The site down, the page crashed, the page hung: each ends back on the map
+   the player was going to. The dialogs answer Reload. */
+async function checkRecovery(win, launch) {
+  const target = 'https://bunnyhop.lol/?map=bhop_smoke';
+  const until = async (test, what) => {
+    for (let i = 0; i < 150; i++) { if (test()) return; await new Promise(resolve => setTimeout(resolve, 100)); }
+    throw new Error(what);
+  };
+  const at = url => () => !win.webContents.isLoading() && win.webContents.getURL().startsWith(url);
+  fixtureDown = true;
+  await win.loadURL(target).catch(() => {});
+  await until(at('data:text/html'), 'no page while the site is down');
+  // The client's own page still offers F10, but no game IPC.
+  await checkGameHotkeys(win, { launch, settingsOnly: true });
+  fixtureDown = false;
+  await until(at(target), 'the game did not open again once the site was back');
+  const asked = [];
+  const originalMessageBox = dialog.showMessageBox;
+  dialog.showMessageBox = async (_parent, options) => { asked.push(options.message); return { response: options.buttons.indexOf('Reload game') }; };
+  const reloaded = async (start, what) => {
+    const pid = win.webContents.getOSProcessId();
+    start();
+    await until(() => win.webContents.getOSProcessId() !== pid && win.webContents.getOSProcessId() > 0 && at(target)(), what);
+  };
+  try {
+    await reloaded(() => win.emit('unresponsive'), 'the page that hung was not opened again');
+    await reloaded(() => win.webContents.forcefullyCrashRenderer(), 'the crashed page was not opened again');
+    if (asked.join('|') !== 'The game isn’t responding.|The game stopped unexpectedly.') throw new Error(`wrong questions: ${asked}`);
+  } finally { dialog.showMessageBox = originalMessageBox; }
+}
+
 /* The leave question (main.mjs will-prevent-unload, quit.mjs). The smoke
    answers it in place of the player: dialog.showMessageBoxSync is replaced,
    and every question it is asked is kept with its parent window. */
@@ -331,7 +365,7 @@ async function checkQuit(app, win, mode) {
   `);
 }
 
-export function runSmoke({ app, win, mode, launch, createSettingsWindow, gameLoadErrorUrl }) {
+export function runSmoke({ app, win, mode, launch, createSettingsWindow }) {
   // 'hold': the live site in hidden windows with the synthetic microphone, no checks, for a harness on the DevTools port.
   if (mode === 'hold') return;
   if (mode === 'close' || mode === 'close-app') return runCloseSmoke({ app, win, mode, createSettingsWindow });
@@ -393,9 +427,7 @@ export function runSmoke({ app, win, mode, launch, createSettingsWindow, gameLoa
           await new Promise(resolve => setTimeout(resolve, 500));
           if (await win.webContents.executeJavaScript(`window.__smokeCss.length`)) throw new Error('untrusted origin got custom CSS');
         }
-        // The client-owned load-error page still offers F10, but no game IPC.
-        await win.loadURL(gameLoadErrorUrl);
-        await checkGameHotkeys(win, { launch, settingsOnly: true });
+        await checkRecovery(win, launch);
         // Back on the game, which registers a benchmark that answers at once (the real one measures 30 s of play).
         await win.loadURL('https://bunnyhop.lol/');
         await win.webContents.executeJavaScript(`window.bunnyhopClient.onBenchmark(r => window.bunnyhopClient.benchmarkResult({map:'bhop_smoke',seconds:r.seconds,frames:900,interval:{avg:3.3,p50:3.2,p99:6.1,max:20},work:{p50:1,p99:2,max:3},hitches:2,graphics:{width:1280,height:720}})); true`);

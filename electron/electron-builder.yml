@@ -35,6 +35,9 @@ files:
   - electron/custom-css.mjs
   - electron/custom-skies.mjs
   - electron/quit.mjs
+  - electron/client-log.mjs
+  - electron/load-error.mjs
+  - electron/recovery.mjs
   - package.json
 asar: true
 afterPack: electron/after-pack.cjs
