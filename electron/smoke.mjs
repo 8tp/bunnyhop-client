@@ -136,7 +136,7 @@ async function checkMicrophone(win) {
 
 /* Real trusted input crosses the isolated-world listener. Stub only the native
    screenshot dialog and fullscreen transition, so this stays hidden/headless. */
-async function checkGameHotkeys(win, { refused = false, settingsOnly = false } = {}) {
+async function checkGameHotkeys(win, { launch, refused = false, settingsOnly = false } = {}) {
   if (win.webContents.listenerCount('before-input-event')) throw new Error('game has a main-process keyboard hook');
   const keys = [];
   const received = (_event, key) => keys.push(key);
@@ -148,12 +148,13 @@ async function checkGameHotkeys(win, { refused = false, settingsOnly = false } =
   let captures = 0;
   let fullscreen = false;
   let transitions = 0;
-  let kiosk = false;
+  const launchMode = launch.windowMode;
   win.capturePage = async () => { captures++; return {}; };
   dialog.showSaveDialog = async () => ({ canceled: true });
   win.setFullScreen = value => { fullscreen = value; transitions++; };
   win.isFullScreen = () => fullscreen;
-  win.isKiosk = () => kiosk;
+  // What Electron answers on Windows and Linux: kiosk whenever fullscreen.
+  win.isKiosk = () => fullscreen;
   ipcMain.on('client:hotkey', received);
   const settingsWindows = () => BrowserWindow.getAllWindows().filter(w => w !== win && w.webContents.getURL().startsWith('bunnyhop-settings:'));
   const closeSettings = async () => {
@@ -177,9 +178,11 @@ async function checkGameHotkeys(win, { refused = false, settingsOnly = false } =
       await press('F9');
       await press('F11');
       if (captures !== (refused ? 0 : 1) || transitions !== (refused ? 0 : 1)) throw new Error('screenshot/fullscreen hotkey routing failed');
-      kiosk = true;
       await press('F11');
-      if (transitions !== (refused ? 0 : 1)) throw new Error('F11 escaped kiosk');
+      if (transitions !== (refused ? 0 : 2) || fullscreen) throw new Error('F11 did not leave fullscreen');
+      launch.windowMode = 'kiosk';
+      await press('F11');
+      if (transitions !== (refused ? 0 : 2)) throw new Error('F11 escaped kiosk');
     }
     await press('F10');
     // The settings navigation can still be pending when the hotkey IPC returns.
@@ -187,7 +190,7 @@ async function checkGameHotkeys(win, { refused = false, settingsOnly = false } =
     if (Boolean(settings) !== !refused) throw new Error('F10 sender validation failed');
     if (settings && settings.webContents.isLoading()) await new Promise(resolve => settings.webContents.once('did-finish-load', resolve));
     if (JSON.stringify(await win.webContents.executeJavaScript('window.__smokeKeys')) !== '["a","d"]') throw new Error('gameplay keys blocked or hotkeys leaked to the page');
-    if (JSON.stringify(keys) !== JSON.stringify(settingsOnly ? ['F10'] : ['F9', 'F11', 'F11', 'F10'])) throw new Error('unexpected hotkey IPC');
+    if (JSON.stringify(keys) !== JSON.stringify(settingsOnly ? ['F10'] : ['F9', 'F11', 'F11', 'F11', 'F10'])) throw new Error('unexpected hotkey IPC');
     await closeSettings();
   } finally {
     if (win.webContents.debugger.isAttached()) win.webContents.debugger.detach();
@@ -197,6 +200,7 @@ async function checkGameHotkeys(win, { refused = false, settingsOnly = false } =
     win.setFullScreen = originalFullscreen;
     win.isFullScreen = originalIsFullscreen;
     win.isKiosk = originalIsKiosk;
+    launch.windowMode = launchMode;
   }
 }
 
@@ -297,7 +301,7 @@ async function checkQuit(app, win, mode) {
   `);
 }
 
-export function runSmoke({ app, win, mode, createSettingsWindow, gameLoadErrorUrl }) {
+export function runSmoke({ app, win, mode, launch, createSettingsWindow, gameLoadErrorUrl }) {
   // 'hold': the live site in hidden windows with the synthetic microphone, no checks, for a harness on the DevTools port.
   if (mode === 'hold') return;
   if (mode === 'close' || mode === 'close-app') return runCloseSmoke({ app, win, mode });
@@ -305,7 +309,7 @@ export function runSmoke({ app, win, mode, createSettingsWindow, gameLoadErrorUr
   const deadline = setTimeout(() => { process.stderr.write('electron smoke: timeout\n'); app.exit(1); }, 45000);
   win.webContents.once('dom-ready', async () => {
     try {
-      if (mode !== 'live') await checkGameHotkeys(win);
+      if (mode !== 'live') await checkGameHotkeys(win, { launch });
       const bridge = await win.webContents.executeJavaScript(`(async()=>{
         if (window.bunnyhopClient?.version !== 1) throw new Error('missing game bridge');
         const settings=await window.bunnyhopClient.getSettings();
@@ -343,7 +347,7 @@ export function runSmoke({ app, win, mode, createSettingsWindow, gameLoadErrorUr
       }
       if (mode !== 'live') {
         await win.loadURL('about:blank');
-        await checkGameHotkeys(win, { refused: true });
+        await checkGameHotkeys(win, { launch, refused: true });
         const refused=await win.webContents.executeJavaScript(`window.bunnyhopClient.getSettings().then(()=>false,()=>true)`);
         if (!refused) throw new Error('untrusted origin gained IPC');
         const cacheRefused = await win.webContents.executeJavaScript(`window.bunnyhopClient.getCachedContent('a'.repeat(64)).then(()=>false,()=>true)`);
@@ -360,7 +364,7 @@ export function runSmoke({ app, win, mode, createSettingsWindow, gameLoadErrorUr
         }
         // The client-owned load-error page still offers F10, but no game IPC.
         await win.loadURL(gameLoadErrorUrl);
-        await checkGameHotkeys(win, { settingsOnly: true });
+        await checkGameHotkeys(win, { launch, settingsOnly: true });
         // Back on the game, which registers a benchmark that answers at once (the real one measures 30 s of play).
         await win.loadURL('https://bunnyhop.lol/');
         await win.webContents.executeJavaScript(`window.bunnyhopClient.onBenchmark(r => window.bunnyhopClient.benchmarkResult({map:'bhop_smoke',seconds:r.seconds,frames:900,interval:{avg:3.3,p50:3.2,p99:6.1,max:20},work:{p50:1,p99:2,max:3},hitches:2,graphics:{width:1280,height:720}})); true`);

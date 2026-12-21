@@ -37,7 +37,7 @@ import {
 } from './settings.mjs';
 import { ContentCache } from './content-cache.mjs';
 import { coalescedWriter } from './coalesced-writer.mjs';
-import { restoreWindowBounds, settingsAfterWindowClose, settingsAfterFullscreenAction } from './window-state.mjs';
+import { fullscreenSwitchAllowed, settingsAfterWindowClose, settingsAfterFullscreenAction, windowedBounds } from './window-state.mjs';
 import { chooseDisplay, collectDiagnostics, publicDisplays } from './diagnostics.mjs';
 import { DiscordPresence, PRESENCE_KINDS, PRESENCE_MODES, buildPresenceActivity } from './discord-rpc.mjs';
 import { applyWindowsAppIdentity } from './branding.mjs';
@@ -287,14 +287,9 @@ function selectedDisplay() {
 
 function createGameWindow() {
   const display = selectedDisplay();
-  const bounds = display?.bounds || { x: 0, y: 0, width: 1600, height: 900 };
   const windowMode = startupSettings.windowMode;
-  const restored = restoreWindowBounds(currentSettings.windowBounds,screen.getAllDisplays(),display);
   const win = new BrowserWindow({
-    x: windowMode === 'windowed' ? restored.x : bounds.x,
-    y: windowMode === 'windowed' ? restored.y : bounds.y,
-    width: windowMode === 'windowed' ? restored.width : bounds.width,
-    height: windowMode === 'windowed' ? restored.height : bounds.height,
+    ...windowedBounds({ windowMode, saved: currentSettings.windowBounds, displays: screen.getAllDisplays(), display }),
     backgroundColor: GAME_BACKGROUND,
     autoHideMenuBar: true,
     fullscreen: windowMode === 'fullscreen',
@@ -315,15 +310,11 @@ function createGameWindow() {
     },
   });
   gameWindow = win;
-  const rememberWindow = () => {
-    if (smoke || win.isDestroyed()) return;
-    currentSettings = withRuntimeOverrides(saveSettings(settingsFile,settingsAfterWindowClose(currentSettings,win.getNormalBounds())));
-  };
-  win.on('close',rememberWindow);
+  win.on('close', () => rememberWindow(win));
   win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) { cancelPendingResultCapture(); queuePresence({kind:'menu'}); setBenchmark(false, false); customCssReady = false; customSkiesReady = false; customSkiesGeneration++; }
   });
-  if (smoke) runSmoke({ app, win, mode: smoke, createSettingsWindow, gameLoadErrorUrl: GAME_LOAD_ERROR_URL });
+  if (smoke) runSmoke({ app, win, mode: smoke, launch: startupSettings, createSettingsWindow, gameLoadErrorUrl: GAME_LOAD_ERROR_URL });
   win.webContents.on('did-fail-load', (_event, code, description, url, mainFrame) => {
     if (!mainFrame || code === -3 || smoke || !isAllowedNavigation(url)) return;
     win.loadURL(GAME_LOAD_ERROR_URL).catch(()=>{});
@@ -346,8 +337,16 @@ function createGameWindow() {
   return win;
 }
 
+/* The window's own place, never the fullscreen one. */
+function rememberWindow(win) {
+  if (smoke || win.isDestroyed()) return;
+  const bounds = win.isFullScreen() ? null : win.getNormalBounds();
+  currentSettings = withRuntimeOverrides(saveSettings(settingsFile, settingsAfterWindowClose(currentSettings, bounds)));
+}
+
 function setGameFullscreen(fullscreen) {
-  if (!gameWindow || gameWindow.isDestroyed() || gameWindow.isKiosk()) return;
+  if (!gameWindow || gameWindow.isDestroyed() || !fullscreenSwitchAllowed(startupSettings)) return;
+  if (fullscreen) rememberWindow(gameWindow);
   if (!smoke) {
     const next = settingsAfterFullscreenAction(currentSettings,{fullscreen,launchMode:windowPreferenceMode,cliMode:cliOverrides().windowMode});
     if (next !== currentSettings) { currentSettings = withRuntimeOverrides(saveSettings(settingsFile,next)); windowPreferenceMode = next.windowMode; }
@@ -391,11 +390,13 @@ function createSettingsWindow() {
 }
 
 /* Auxiliary windows retain their shortcuts in main. Never install this on the
-   game: even a fast non-F-key return puts main back on its keyboard input path. */
-function installAuxiliaryHotkeys(contents) {
+   game: even a fast non-F-key return puts main back on its keyboard input path.
+   F11 is the window's own fullscreen (a replay in its own window). */
+function installAuxiliaryHotkeys(contents, win = null) {
   contents.on('before-input-event', (event, input) => {
     if (input.key !== 'F9' && input.key !== 'F10' && input.key !== 'F11') return;
-    if (input.type !== 'keyDown') return;
+    if (input.type !== 'keyDown' || input.isAutoRepeat) return event.preventDefault();
+    if (input.key === 'F11' && win && !win.isDestroyed()) win.setFullScreen(!win.isFullScreen());
     if (input.key === 'F10') createSettingsWindow();
     if (input.key === 'F9') {
       if (!gameWindow) return;
@@ -428,7 +429,7 @@ app.on('web-contents-created', (_event, contents) => {
     openExternal(url);
     return { action: 'deny' };
   });
-  contents.on('did-create-window', win => installAuxiliaryHotkeys(win.webContents));
+  contents.on('did-create-window', win => installAuxiliaryHotkeys(win.webContents, win));
   contents.on('will-attach-webview', (event) => event.preventDefault());
 });
 
@@ -898,7 +899,7 @@ function installIpc() {
       if (!localErrorPage) requireGameSender(event);
       if (key === 'F10') createSettingsWindow();
       if (key === 'F9') captureGameWindow().catch((error) => console.warn('[client] capture failed', error.message));
-      if (key === 'F11' && startupSettings.windowMode !== 'kiosk') setGameFullscreen(!gameWindow.isFullScreen());
+      if (key === 'F11') setGameFullscreen(!gameWindow.isFullScreen());
     } catch (error) { console.warn('[client] hotkey refused', error.message); }
   });
   ipcMain.handle('client:cache-get', (event, hash) => { requireGameSender(event); return contentCache.get(hash); });

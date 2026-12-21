@@ -8,7 +8,8 @@ window.addEventListener('keydown', event => {
   if (!event.isTrusted) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  ipcRenderer.send('client:hotkey', event.key);
+  // Held down, F11 would flicker and F9 would stack save dialogs.
+  if (!event.repeat) ipcRenderer.send('client:hotkey', event.key);
 }, true);
 
 const text = (v,n=80) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,n);
