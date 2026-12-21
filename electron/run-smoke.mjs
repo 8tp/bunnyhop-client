@@ -9,9 +9,9 @@ delete process.env.ELECTRON_RUN_AS_NODE;
 // Test profiles contain no real account credentials. Electron's own macOS
 // tests use this switch so unsigned rebuilds never request the login keychain.
 const testKeychainArgs = process.platform === 'darwin' ? ['--use-mock-keychain'] : [];
-/* BUNNYHOP_SMOKE picks one run; without it, the full run and then the two
-   leave-question runs (smoke.mjs), one after the other. */
-const modes = process.env.BUNNYHOP_SMOKE ? [process.env.BUNNYHOP_SMOKE] : ['1', 'close', 'close-app'];
+/* BUNNYHOP_SMOKE picks one run; without it, the full run, the two
+   leave-question runs and the second launch (smoke.mjs), one after the other. */
+const modes = process.env.BUNNYHOP_SMOKE ? [process.env.BUNNYHOP_SMOKE] : ['1', 'close', 'close-app', 'second'];
 
 function launch(mode) {
   const profile = mkdtempSync(path.join(os.tmpdir(),'bunnyhop-smoke-'));

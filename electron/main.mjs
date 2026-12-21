@@ -42,6 +42,7 @@ import { chooseDisplay, collectDiagnostics, publicDisplays } from './diagnostics
 import { DiscordPresence, PRESENCE_KINDS, PRESENCE_MODES, buildPresenceActivity } from './discord-rpc.mjs';
 import { applyWindowsAppIdentity } from './branding.mjs';
 import {
+  deepLinkFrom,
   deepLinkTarget,
   downloadDecision,
   isArchivableRun,
@@ -285,7 +286,8 @@ function selectedDisplay() {
   return chooseDisplay(screen.getAllDisplays(), startupSettings, screen.getPrimaryDisplay());
 }
 
-function createGameWindow() {
+/** Opens the game, on target when a link started the app. */
+function createGameWindow(target = undefined) {
   const display = selectedDisplay();
   const windowMode = startupSettings.windowMode;
   const win = new BrowserWindow({
@@ -322,18 +324,14 @@ function createGameWindow() {
   });
   win.webContents.on('render-process-gone', () => { cancelPendingResultCapture(); queuePresence({kind:'menu'}); dialog.showMessageBox(win,{type:'error',message:'The game stopped unexpectedly.',buttons:['Reload game','Close'],defaultId:0}).then(({response}) => response===0 ? win.loadURL(gameUrl({client:clientValue})).catch(()=>{}) : win.close()); });
   win.webContents.on('did-finish-load', raiseProcessPriority);
-  /* The page's beforeunload guard (a timed run) held a close, a quit or a
-     navigation. Ask (quit.mjs); preventDefault lets the unload go ahead.
-     Exit game never asks: the page asked first and dropped its guard. Stay
-     cancels everything the unload was part of, a quit and a restart too. */
-  win.webContents.on('will-prevent-unload', (event) => {
-    if (allowUnload({ quitRequested, ask: prompt => dialog.showMessageBoxSync(win, prompt) })) event.preventDefault();
-    else relaunchOnQuit = false;
+  /* The game's window is the app: settings and pages opened beside it go with
+     it. One left behind kept the app running with no game, and starting
+     Bunnyhop again only woke that. */
+  win.on('closed', () => {
+    if (gameWindow === win) gameWindow = null;
+    for (const other of BrowserWindow.getAllWindows()) if (!other.isDestroyed()) other.close();
   });
-  win.on('closed', () => { if (gameWindow === win) gameWindow = null; });
-  win.loadURL(gameUrl({
-    client: clientValue,
-  })).catch(() => {});
+  win.loadURL(gameUrl({ url: target, client: clientValue })).catch(() => {});
   return win;
 }
 
@@ -428,6 +426,16 @@ app.on('web-contents-created', (_event, contents) => {
     }
     openExternal(url);
     return { action: 'deny' };
+  });
+  /* The page's beforeunload guard (a timed run) held a close, a quit or a
+     navigation. Ask (quit.mjs); preventDefault lets the unload go ahead.
+     Exit game never asks: the page asked first and dropped its guard. Stay
+     cancels everything the unload was part of, a quit and a restart too. A
+     game page in its own window asks the same way. */
+  contents.on('will-prevent-unload', (event) => {
+    const win = BrowserWindow.fromWebContents(contents);
+    if (allowUnload({ quitRequested, ask: prompt => dialog.showMessageBoxSync(win, prompt) })) event.preventDefault();
+    else relaunchOnQuit = false;
   });
   contents.on('did-create-window', win => installAuxiliaryHotkeys(win.webContents, win));
   contents.on('will-attach-webview', (event) => event.preventDefault());
@@ -918,22 +926,27 @@ function installIpc() {
 }
 
 function navigateDeepLink(target) {
-  if (!target || !gameWindow) return false;
+  if (!target || !gameWindow || gameWindow.isDestroyed()) return false;
   gameWindow.loadURL(gameUrl({
     url: target,
     client: clientValue,
   })).catch(() => {});
-  gameWindow.show();
-  gameWindow.focus();
+  showGameWindow();
   return true;
 }
 
-function handleDeepLink(argv) {
-  const value = argv.find((arg) => arg.startsWith('bunnyhop://'));
-  return navigateDeepLink(value && deepLinkTarget(value));
+/* show() alone leaves a minimized window minimized on Windows. */
+function showGameWindow() {
+  if (gameWindow.isMinimized()) gameWindow.restore();
+  gameWindow.show();
+  gameWindow.focus();
 }
 
 app.whenReady().then(async () => {
+  /* A second launch has handed its arguments over already. app.quit() lets
+     startup carry on until it takes effect, which flashed a second game
+     window over the running one. */
+  if (!firstInstance) return;
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
   configureSettingsProtocol();
   configureSession(session.defaultSession);
@@ -950,25 +963,20 @@ app.whenReady().then(async () => {
   }
   app.on('child-process-gone', (_event, details) => { if (details.type === 'GPU') setTimeout(raiseProcessPriority, 2_000); });
 
-  createGameWindow();
+  app.on('second-instance', (_event, argv) => {
+    if (quitting || quitRequested) return;
+    const target = deepLinkFrom(argv);
+    if (!gameWindow) createGameWindow(target || undefined);
+    else if (!navigateDeepLink(target)) showGameWindow();
+  });
+  createGameWindow(pendingDeepLinkTarget || deepLinkFrom(process.argv) || undefined);
+  pendingDeepLinkTarget = null;
   raiseProcessPriority();
   if (!smoke) configureUpdates();
   await configureDiscord();
   queuePresence(pendingPresence, true);
 
   if (currentSettings.showDiagnosticsOnStart || process.argv.includes('--settings')) createSettingsWindow();
-  handleDeepLink(process.argv);
-  if (pendingDeepLinkTarget) {
-    navigateDeepLink(pendingDeepLinkTarget);
-    pendingDeepLinkTarget = null;
-  }
-
-  app.on('second-instance', (_event, argv) => {
-    if (handleDeepLink(argv)) return;
-    if (!gameWindow) return;
-    if (gameWindow.isMinimized()) gameWindow.restore();
-    gameWindow.focus();
-  });
   app.on('activate', () => {
     if (!gameWindow && !quitting && !quitRequested) createGameWindow();
   });
@@ -978,8 +986,7 @@ app.on('open-url', (event, url) => {
   event.preventDefault();
   const target = deepLinkTarget(url);
   if (!target) return;
-  if (app.isReady()) navigateDeepLink(target);
-  else pendingDeepLinkTarget = target;
+  if (!navigateDeepLink(target)) pendingDeepLinkTarget = target;
 });
 /* Cmd+Q, the macOS menu's Quit and F10's Restart call app.quit(), which
    closes the windows first; the game's leave question can still cancel it.

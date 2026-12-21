@@ -29,9 +29,9 @@ delete process.env.ELECTRON_RUN_AS_NODE;
 // Keep automated developer builds out of the user's login keychain. This
 // switch is confined to smoke launchers and their disposable profiles.
 const testKeychainArgs = process.platform === 'darwin' ? ['--use-mock-keychain'] : [];
-/* BUNNYHOP_SMOKE picks one run; without it, the full run and then the two
-   leave-question runs (smoke.mjs), one after the other. */
-const modes = process.env.BUNNYHOP_SMOKE ? [process.env.BUNNYHOP_SMOKE] : ['1', 'close', 'close-app'];
+/* BUNNYHOP_SMOKE picks one run; without it, the full run, the two
+   leave-question runs and the second launch (smoke.mjs), one after the other. */
+const modes = process.env.BUNNYHOP_SMOKE ? [process.env.BUNNYHOP_SMOKE] : ['1', 'close', 'close-app', 'second'];
 
 function launch(mode) {
   const child = spawn(executable, testKeychainArgs, {

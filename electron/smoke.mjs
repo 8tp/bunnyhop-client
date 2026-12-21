@@ -1,4 +1,5 @@
 import { existsSync, promises as fs, renameSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
 
@@ -229,9 +230,9 @@ const LEAVE_GUARD = `
    1. close the window, answer Stay: the window stays;
    2. app.quit(), answer Stay: the window stays and the app doesn't quit;
    3. reload, answer Leave: the page reloads (navigation asks the same);
-   4. close or quit, answer Leave: the app quits, asked once more, after the
-      page's pagehide beacon has gone; run-smoke.mjs checks the exit code. */
-function runCloseSmoke({ app, win, mode }) {
+   4. close (with the settings window open) or quit, answer Leave: the app
+      quits, asked once more, after the page's pagehide beacon has gone; run-smoke.mjs checks the exit code. */
+function runCloseSmoke({ app, win, mode, createSettingsWindow }) {
   const fail = message => { process.stderr.write(`electron smoke: ${message}\n`); app.exit(1); };
   const deadline = setTimeout(() => fail('close smoke timeout'), 30000);
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -274,7 +275,36 @@ function runCloseSmoke({ app, win, mode }) {
         if (!fixtureWrites.includes('/api/smoke-leave')) return fail('Leave: pagehide beacon cut off by the quit');
         process.stdout.write(`electron smoke: leave question on ${mode === 'close' ? 'window close' : 'app quit'} passed (Stay keeps the window and the app, Leave reloads and quits, beacon sent first)\n`);
       });
-      if (mode === 'close') win.close(); else app.quit();
+      if (mode !== 'close') return app.quit();
+      // F10 left open must not keep the app running once the game is gone.
+      const settings = createSettingsWindow();
+      await new Promise(resolve => settings.webContents.once('did-finish-load', resolve));
+      win.close();
+    } catch (error) { fail(error.message); }
+  });
+}
+
+/* Starting Bunnyhop while it runs, from a bunnyhop:// link: the second launch
+   hands the link over and goes without opening a window of its own, and the
+   game goes to the link. */
+const SECOND_LAUNCH = 'electron smoke: a game window opened';
+function runSecondLaunchSmoke({ app, win }) {
+  if (process.argv.some(arg => arg.startsWith('bunnyhop://'))) return void process.stdout.write(`${SECOND_LAUNCH}\n`);
+  const fail = message => { process.stderr.write(`electron smoke: ${message}\n`); app.exit(1); };
+  const deadline = setTimeout(() => fail('second launch timeout'), 25000);
+  win.webContents.once('dom-ready', async () => {
+    try {
+      const args = [...process.argv.slice(1), 'bunnyhop://map/bhop_smoke'];
+      const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+      let output = '';
+      child.stdout.on('data', data => { output += data; });
+      const code = await new Promise(resolve => child.once('close', resolve));
+      if (code !== 0) throw new Error(`second launch exited ${code}`);
+      if (output.includes(SECOND_LAUNCH)) throw new Error('second launch opened a window');
+      await waitFor(win, `location.search.startsWith('?map=bhop_smoke')`, 'the link did not reach the running game');
+      clearTimeout(deadline);
+      process.stdout.write('electron smoke: second launch passed (no window of its own, link opened in the running game)\n');
+      app.quit();
     } catch (error) { fail(error.message); }
   });
 }
@@ -304,7 +334,8 @@ async function checkQuit(app, win, mode) {
 export function runSmoke({ app, win, mode, launch, createSettingsWindow, gameLoadErrorUrl }) {
   // 'hold': the live site in hidden windows with the synthetic microphone, no checks, for a harness on the DevTools port.
   if (mode === 'hold') return;
-  if (mode === 'close' || mode === 'close-app') return runCloseSmoke({ app, win, mode });
+  if (mode === 'close' || mode === 'close-app') return runCloseSmoke({ app, win, mode, createSettingsWindow });
+  if (mode === 'second') return runSecondLaunchSmoke({ app, win });
   const cssFile = smokeCustomCss();
   const deadline = setTimeout(() => { process.stderr.write('electron smoke: timeout\n'); app.exit(1); }, 45000);
   win.webContents.once('dom-ready', async () => {

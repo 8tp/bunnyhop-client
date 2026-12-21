@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {deepLinkTarget,downloadDecision,sanitizeRunSummary,isArchivableRun,settingsAssetName} from '../security.mjs';
+import {deepLinkFrom,deepLinkTarget,downloadDecision,sanitizeRunSummary,isArchivableRun,settingsAssetName} from '../security.mjs';
 import {isGameUrl,isAllowedNavigation,buildFlags} from '../policy.mjs';
 import {sanitizeSettings,applyPreset} from '../settings.mjs';
 test('trusted navigation rejects spoofed hosts, credentials and local files',()=>{
@@ -12,6 +12,10 @@ test('deep links map only game routes and never escape origin',()=>{
  assert.equal(deepLinkTarget('bunnyhop://map/bhop_arcane'),'https://bunnyhop.lol/?map=bhop_arcane');
  assert.equal(deepLinkTarget('bunnyhop://replay/abc123'),'https://bunnyhop.lol/replay/abc123');
  for(const u of ['bunnyhop://map/../evil','bunnyhop://open?url=https://evil.test','bunnyhop://replay/%2fetc','bunnyhop://user@map/foo']) assert.equal(deepLinkTarget(u),null);
+});
+test('a launch takes its link from the arguments, wherever it is',()=>{
+ assert.equal(deepLinkFrom(['--allow-file-access','C:\\Bunnyhop.exe','bunnyhop://map/bhop_arcane']),'https://bunnyhop.lol/?map=bhop_arcane');
+ for(const argv of [[],['--settings'],['bunnyhop://open?url=https://evil.test'],undefined]) assert.equal(deepLinkFrom(argv),null);
 });
 test('replay downloads have a user-selected destination and executable downloads refused',()=>{
  assert.equal(downloadDecision({pageUrl:'https://bunnyhop.lol',downloadUrl:'blob:https://bunnyhop.lol/id',filename:'run.bhr'}).filename,'run.bhr');
