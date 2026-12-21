@@ -55,7 +55,7 @@ import {
 import { PersonalBestCapture, RunVault } from './run-vault.mjs';
 import { BENCHMARK_SECONDS, BenchmarkStore, sanitizeBenchmark } from './benchmark.mjs';
 import { applyPriority } from './process-priority.mjs';
-import { checkForUpdate, isReleasePage } from './update-check.mjs';
+import { checkForUpdate, installerUrl, isReleasePage, packageKind } from './update-check.mjs';
 import { installSmokeFixture, runSmoke } from './smoke.mjs';
 import { allowUnload, settleWrites, WriteTracker } from './quit.mjs';
 import { CUSTOM_CSS_STARTER, CustomCssWatcher, customCssName, sanitizeCustomCssPath } from './custom-css.mjs';
@@ -562,7 +562,9 @@ function configureUpdates() {
 
 function openUpdatePage() {
   if (updateStatus.state !== 'available' || !isReleasePage(updateStatus.page)) return { opened: false };
-  shell.openExternal(updateStatus.page).catch((error) => console.warn('[client] external open failed', error.message));
+  /* The file this copy was installed from, so nobody has to pick one of six on the release page. */
+  const kind = packageKind({ platform: process.platform, arch: app.runningUnderARM64Translation ? 'arm64' : process.arch, env: process.env, exe: app.getPath('exe'), exists: existsSync });
+  shell.openExternal(installerUrl(updateStatus, kind) || updateStatus.page).catch((error) => console.warn('[client] external open failed', error.message));
   return { opened: true };
 }
 
@@ -572,7 +574,7 @@ function notifyUpdate() {
   if (updateStatus.state !== 'available' || notifiedUpdate === updateStatus.version || pendingPresence.kind === 'playing') return;
   if (!Notification.isSupported()) return;
   notifiedUpdate = updateStatus.version;
-  const notice = new Notification({ title: `Bunnyhop ${updateStatus.version} is available`, body: 'Click to open the download page. F10 → Client has it too.' });
+  const notice = new Notification({ title: `Bunnyhop ${updateStatus.version} is available`, body: 'Click to download it. F10 → Client has it too.' });
   notice.on('click', openUpdatePage);
   notice.show();
 }

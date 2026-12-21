@@ -34,6 +34,30 @@ export function isReleasePage(value) {
   }
 }
 
+/* Release files by how this copy was installed (electron-builder.yml artifactName and arch). */
+const INSTALLERS = Object.freeze({
+  'win-setup': 'win-x64-setup.exe',
+  'win-zip': 'win-x64.zip',
+  'mac-arm64': 'mac-arm64.dmg',
+  'mac-x64': 'mac-x64.dmg',
+  appimage: 'linux-x86_64.AppImage',
+  deb: 'linux-amd64.deb',
+});
+
+/** Which release file this copy came from. The installer leaves its uninstaller beside the program; the zip has none. */
+export function packageKind({ platform, arch, env = {}, exe = '', exists }) {
+  if (platform === 'win32') return exists(`${exe.replace(/[^\\/]*$/, '')}Uninstall Bunnyhop.exe`) ? 'win-setup' : 'win-zip';
+  if (platform === 'darwin') return arch === 'arm64' ? 'mac-arm64' : 'mac-x64';
+  return env.APPIMAGE ? 'appimage' : 'deb';
+}
+
+/** The direct download of the update's file of that kind, or null when the signed note doesn't list it. */
+export function installerUrl({ version, files = [] } = {}, kind) {
+  if (!VERSION.test(String(version)) || !Object.hasOwn(INSTALLERS, kind)) return null;
+  const name = `Bunnyhop-${version}-${INSTALLERS[kind]}`;
+  return files.includes(name) ? `https://github.com/8tp/bunnyhop-client/releases/download/v${version}/${name}` : null;
+}
+
 /** The signed release note's fields, or null for anything unsigned or malformed. */
 export function readSignedFeed(text, publicKey = RELEASE_PUBLIC_KEY) {
   try {
@@ -48,6 +72,7 @@ export function readSignedFeed(text, publicKey = RELEASE_PUBLIC_KEY) {
       version: m.version,
       page: m.page,
       notes: typeof m.notes === 'string' ? m.notes.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, 500) : '',
+      files: Array.isArray(m.files) ? m.files.slice(0, 50).map((file) => String(file?.name)) : [],
     };
   } catch {
     return null;
