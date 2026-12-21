@@ -23,6 +23,29 @@ export function isAllowedNavigation(value) {
   return Boolean(u && !u.username && !u.password && u.protocol === 'https:' && (isGameUrl(value) || AUTH_NAV_ORIGINS.includes(u.origin)));
 }
 
+/** Discord's pages, in the game window only to sign in. */
+export function isSignInUrl(value) {
+  const u = parse(value);
+  return Boolean(u && !u.username && !u.password && AUTH_NAV_ORIGINS.includes(u.origin));
+}
+
+/** A link that asks for a new tab: 'window' for the game's own pages, 'external' (the player's browser) for any other web page, or null. */
+export function newWindowTarget(url, openerUrl) {
+  if (isGameUrl(url) && isGameUrl(openerUrl)) return 'window';
+  return isSafeExternal(url) && !isGameUrl(url) ? 'external' : null;
+}
+
+/**
+ * What a key press does while the game window shows a sign-in page: 'back'
+ * (Alt+Left), 'ask' (Escape, which Discord's own dialogs use too), 'settings',
+ * 'fullscreen', or null for a key that is the page's.
+ */
+export function signInKey({ type, key, alt, control, meta, shift, isAutoRepeat } = {}) {
+  if (type !== 'keyDown' || isAutoRepeat || control || meta || shift) return null;
+  if (alt) return key === 'ArrowLeft' ? 'back' : null;
+  return { Escape: 'ask', F10: 'settings', F11: 'fullscreen' }[key] ?? null;
+}
+
 export function isAllowedSubframe(value) {
   const u = parse(value);
   return Boolean(u && u.protocol === 'https:' && (isGameUrl(value) || AUTH_ASSET_HOSTS.some((p) => hostMatches(u.hostname, p))));

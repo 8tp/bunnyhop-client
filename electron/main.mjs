@@ -27,6 +27,9 @@ import {
   isAllowedSubframe,
   isGameUrl,
   isSafeExternal,
+  isSignInUrl,
+  newWindowTarget,
+  signInKey,
 } from './policy.mjs';
 import {
   BUNNYHOP_DISCORD_APPLICATION_ID,
@@ -255,8 +258,10 @@ function openExternal(url) {
   shell.openExternal(url).catch((error) => console.warn('[client] external open failed', error.message));
 }
 
-function guardNavigation(event, url) {
-  if (isAllowedNavigation(url) || isSettingsUrl(url)) return;
+/* The settings page only in its own window, and nothing else there. */
+function guardNavigation(event, url, contents) {
+  const settings = Boolean(settingsWindow) && !settingsWindow.isDestroyed() && contents === settingsWindow.webContents;
+  if (settings ? isSettingsUrl(url) : isAllowedNavigation(url)) return;
   event.preventDefault();
   openExternal(url);
   console.warn('[client] blocked navigation to', url);
@@ -345,6 +350,40 @@ function watchGameLoads(win) {
     showLoadError(win, { kind: 'offline', target: isGameUrl(url) ? url : gameUrl({ client: clientValue }) });
   });
   win.on('closed', () => { settled(); siteRetry.stop(); });
+}
+
+/* Signing in with Discord takes the whole window to discord.com, where the game's
+   keys are gone: in fullscreen there was no way back and no way out but Alt+F4.
+   The keys are read in this process, so only while such a page is up, never in
+   the game (installAuxiliaryHotkeys). */
+function watchSignIn(win) {
+  const { webContents } = win;
+  let game = gameUrl({ client: clientValue });
+  let asking = false;
+  let watching = false;
+  const goBack = () => { if (!win.isDestroyed()) win.loadURL(game).catch(() => {}); };
+  const onKey = async (event, input) => {
+    const action = signInKey(input);
+    if (!action) return;
+    event.preventDefault();
+    if (action === 'settings') return void createSettingsWindow();
+    if (action === 'fullscreen') return setGameFullscreen(!win.isFullScreen());
+    if (action === 'back') return goBack();
+    if (asking) return;
+    asking = true;
+    const { response } = await dialog.showMessageBox(win, { type: 'question', message: 'Go back to Bunnyhop?', detail: 'You can sign in later.', buttons: ['Go back', 'Stay'], defaultId: 0, cancelId: 1, noLink: true }).catch(() => ({ response: 1 }));
+    asking = false;
+    if (response === 0) goBack();
+  };
+  const follow = (url) => {
+    if (isGameUrl(url)) game = url;
+    const signIn = isSignInUrl(url);
+    if (signIn === watching) return;
+    watching = signIn;
+    if (signIn) webContents.on('before-input-event', onKey); else webContents.off('before-input-event', onKey);
+  };
+  webContents.on('did-navigate', (_event, url) => follow(url));
+  webContents.on('did-navigate-in-page', (_event, url, mainFrame) => { if (mainFrame) follow(url); });
 }
 
 /* A page that crashed, hung or got no GPU (recovery.mjs). */
@@ -436,6 +475,7 @@ function createGameWindow(target = undefined) {
   if (smoke) runSmoke({ app, win, mode: smoke, launch: startupSettings, createSettingsWindow, showLoadError: details => showLoadError(win, details) });
   watchGameLoads(win);
   watchGameHealth(win);
+  watchSignIn(win);
   win.webContents.on('did-finish-load', raiseProcessPriority);
   /* The game's window is the app: settings and pages opened beside it go with
      it. One left behind kept the app running with no game, and starting
@@ -526,13 +566,14 @@ function installAuxiliaryHotkeys(contents, win = null) {
 }
 
 app.on('web-contents-created', (_event, contents) => {
-  contents.on('will-navigate', (event, url) => guardNavigation(event, url));
-  contents.on('will-redirect', (event, url) => guardNavigation(event, url));
+  contents.on('will-navigate', (event, url) => guardNavigation(event, url, contents));
+  contents.on('will-redirect', (event, url) => guardNavigation(event, url, contents));
   contents.setWindowOpenHandler(({ url }) => {
     /* A game link that asks for a new tab (watch a duel replay, a share
        link, the privacy page) opens in a sandboxed child window, so a live
-       game in the main window is never navigated away. */
-    if (isAllowedNavigation(url) && isAllowedNavigation(contents.getURL())) {
+       game in the main window is never navigated away. Everything else, a
+       Discord link included, belongs in the player's own browser. */
+    if (newWindowTarget(url, contents.getURL()) === 'window') {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {

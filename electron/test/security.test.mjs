@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deepLinkFrom,deepLinkTarget,downloadDecision,sanitizeRunSummary,isArchivableRun,settingsAssetName} from '../security.mjs';
-import {isGameUrl,isAllowedNavigation,buildFlags} from '../policy.mjs';
+import {isGameUrl,isAllowedNavigation,isSignInUrl,newWindowTarget,signInKey,buildFlags} from '../policy.mjs';
 import {sanitizeSettings,applyPreset} from '../settings.mjs';
 test('trusted navigation rejects spoofed hosts, credentials and local files',()=>{
  for(const u of ['https://bunnyhop.lol.evil.test','http://bunnyhop.lol/','file:///etc/passwd','https://user@bunnyhop.lol/']) assert.equal(isGameUrl(u),false);
@@ -35,4 +35,19 @@ test('settings assets have an exact allowlist and balanced defaults avoid render
  assert.equal(sanitizeSettings().discordApplicationId,'1556467060916224040');
  for(const profile of ['competitive','balanced','compatibility']) assert.equal(buildFlags(applyPreset({},profile)).includes('--disable-frame-rate-limit'),false);
  assert.equal('sidecarMode' in sanitizeSettings({sidecarMode:'complete'}),false);
+});
+test('a new tab stays in the client only for the game itself',()=>{
+ const game='https://bunnyhop.lol/?map=bhop_a';
+ assert.equal(newWindowTarget('https://bunnyhop.lol/replay/x',game),'window');
+ for(const u of ['https://discord.com/channels/1/2','https://discord.gg/bhoplol','https://www.twitch.tv/x']) assert.equal(newWindowTarget(u,game),'external');
+ for(const u of ['http://example.com','file:///etc/passwd','javascript:alert(1)','bunnyhop-settings://app/index.html']) assert.equal(newWindowTarget(u,game),null);
+ assert.equal(newWindowTarget('https://bunnyhop.lol/','https://discord.com/login'),null);
+});
+test('a sign-in page has keys to get back, and every other key is its own',()=>{
+ assert.equal(isSignInUrl('https://discord.com/login'),true);
+ for(const u of ['https://bunnyhop.lol/','https://discord.com.evil.test/','data:text/html,x','']) assert.equal(isSignInUrl(u),false);
+ const press=(key,more={})=>signInKey({type:'keyDown',key,...more});
+ assert.deepEqual(['Escape','F10','F11','a','ArrowLeft','F9'].map(k=>press(k)),['ask','settings','fullscreen',null,null,null]);
+ assert.equal(press('ArrowLeft',{alt:true}),'back');
+ for(const more of [{control:true},{isAutoRepeat:true},{type:'keyUp'},{shift:true}]) assert.equal(press('Escape',more),null);
 });
