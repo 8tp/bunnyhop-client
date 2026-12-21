@@ -4,7 +4,7 @@
 
 - **Closing the window mid-run asks first.** During a timed run, the window's close button, Alt+F4 and Cmd+W used to do nothing at all. Now they ask "Leave the run?", as a browser tab asks "Leave site?". Stay keeps you in the run; Leave closes the client and the run isn't saved. Cmd+Q and Restart in F10 ask the same way, and Stay leaves everything as it was.
 - **Exit game closes the client cleanly.** Exit game in the game's menus now closes the client itself, without a second question, and waits a moment for your play time and leaving the server to reach the site.
-- Electron 45.6.1 (Chromium 156.0.8078.129, Node.js 24.23.0) instead of 45.5.0, for the Chromium, V8, ANGLE, Dawn and Skia security fixes released since (Chrome's November 23 and December 1 updates), 16 of them critical.
+- Electron 45.8.2 (Chromium 156.0.8078.159, Node.js 24.24.0) instead of 45.5.0, for the Chromium security fixes released since, including a critical one.
 
 ## 0.2.6
 

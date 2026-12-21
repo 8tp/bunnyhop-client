@@ -35,6 +35,20 @@ async function waitFor(win, expression, what) {
   throw new Error(what);
 }
 
+/* Chromium drops key presses until a page's first frame is up, and every load
+   starts that wait again. dom-ready comes before the frame, so a key sent then
+   is sometimes lost, on a loaded machine most of the time. A Shift press goes
+   in until the page itself sees one. The debugger must be attached. */
+async function waitForInput(win) {
+  await win.webContents.executeJavaScript(`window.__smokeInput=false; window.addEventListener('keydown', e => { if (e.key === 'Shift') window.__smokeInput=true; }, true); true`);
+  for (let i = 0; i < 100; i++) {
+    for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: 'Shift', code: 'ShiftLeft' });
+    if (await win.webContents.executeJavaScript('window.__smokeInput')) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('the page took no key press in 10 seconds');
+}
+
 async function checkCustomSkies(app, win) {
   const folder = path.join(app.getPath('userData'), 'Skies');
   await fs.mkdir(folder, { recursive: true });
@@ -148,8 +162,9 @@ async function checkGameHotkeys(win, { refused = false, settingsOnly = false } =
     }
   };
   try {
-    await win.webContents.executeJavaScript(`window.__smokeKeys=[]; window.addEventListener('keydown', e => window.__smokeKeys.push(e.key), true); true`);
     win.webContents.debugger.attach('1.3');
+    await waitForInput(win);
+    await win.webContents.executeJavaScript(`window.__smokeKeys=[]; window.addEventListener('keydown', e => window.__smokeKeys.push(e.key), true); true`);
     const press = async key => {
       await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key });
       await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key });
