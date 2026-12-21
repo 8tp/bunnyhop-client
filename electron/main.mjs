@@ -852,6 +852,8 @@ function installIpc() {
     const error = await shell.openPath(vaultRoot);
     return { opened: error === '', error };
   });
+  ipcMain.handle('settings:cache-size', async (event) => { requireSettingsSender(event); return { bytes: await contentCache.size() }; });
+  ipcMain.handle('settings:cache-clear', async (event) => { requireSettingsSender(event); await contentCache.clear(); return { bytes: await contentCache.size() }; });
   ipcMain.handle('settings:open-update', (event) => { requireSettingsSender(event); return openUpdatePage(); });
   ipcMain.handle('settings:benchmark-start', (event) => { requireSettingsSender(event); return startBenchmark(); });
   ipcMain.on('client:benchmark-ready', (event) => {

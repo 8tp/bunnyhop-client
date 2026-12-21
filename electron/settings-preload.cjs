@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('bunnyhopSettings', Object.freeze({
   capture: () => ipcRenderer.invoke('settings:capture'),
   listVault: () => ipcRenderer.invoke('settings:list-vault'),
   vaultScreenshot: (id) => ipcRenderer.invoke('settings:vault-screenshot', String(id ?? '').slice(0, 64)),
+  cacheSize: () => ipcRenderer.invoke('settings:cache-size'),
+  clearCache: () => ipcRenderer.invoke('settings:cache-clear'),
   openVault: () => ipcRenderer.invoke('settings:open-vault'),
   onVaultChanged: (listener) => {
     if (typeof listener !== 'function') return () => {};

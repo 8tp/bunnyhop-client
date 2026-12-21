@@ -175,6 +175,15 @@ function customCss(value) {
   $('#css-clear').hidden = !value?.path;
 }
 
+/* ---- saved maps */
+function cacheSize({ bytes }) {
+  $('#cache-size').textContent = !bytes ? 'None yet' : bytes < 1e9 ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
+  $('#cache-clear').disabled = !bytes;
+}
+$('#cache-clear').onclick = async () => {
+  try { cacheSize(await api.clearCache()); show('Saved maps cleared.'); } catch (error) { show(error.message, 'bad'); }
+};
+
 /* ---- recent runs */
 const STYLE_NAMES = { normal: '', default: '' };
 function runTime(ms) {
@@ -354,6 +363,7 @@ api.onCustomCssStatus(customCss);
     benchState(boot.benchmark);
     benchResults(boot.benchmark?.results);
     sizeTail();
+    api.cacheSize().then(cacheSize, () => {});
     await refreshRuns();
   } catch (error) { show(`Settings unavailable: ${error.message}`, 'bad'); }
 })();
