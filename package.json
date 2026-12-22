@@ -27,6 +27,8 @@
     "verify": "npm run check && npm test",
     "release:keygen": "node scripts/release.mjs keygen",
     "release:build": "electron-builder --config electron/electron-builder.yml -c.extraMetadata.bunnyhopReleaseBuild=true --publish never",
+    "update-test": "node scripts/update-test.mjs",
+    "release:lock-key": "node scripts/release.mjs lock",
     "release:manifest": "node scripts/release.mjs manifest",
     "release:draft": "node scripts/release.mjs draft"
   },
