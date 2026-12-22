@@ -27,6 +27,7 @@ import {
   isAllowedSubframe,
   isGameUrl,
   isSafeExternal,
+  isMenuUrl,
   isSignInUrl,
   newWindowTarget,
   signInKey,
@@ -60,7 +61,9 @@ import {
 import { PersonalBestCapture, RunVault } from './run-vault.mjs';
 import { BENCHMARK_SECONDS, BenchmarkStore, sanitizeBenchmark } from './benchmark.mjs';
 import { applyPriority } from './process-priority.mjs';
-import { checkForUpdate, installerUrl, isReleasePage, packageKind } from './update-check.mjs';
+import { packageKind, updateSource } from './update-check.mjs';
+import { Updater } from './updater.mjs';
+import { canInstall, installUpdate, markDownloaded, relaunchAppImage } from './install-update.mjs';
 import { installSmokeFixture, runSmoke } from './smoke.mjs';
 import { allowUnload, settleWrites, WriteTracker } from './quit.mjs';
 import { ClientLog } from './client-log.mjs';
@@ -72,17 +75,17 @@ import { CustomSkiesWatcher, ensureSkiesFolder } from './custom-skies.mjs';
 /* Only release builds (npm run release:build) carry bunnyhopReleaseBuild in
    their packaged package.json. They check for new versions and never run
    the smoke harness, whatever the environment says. */
-function isReleaseBuild() {
-  try {
-    return JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')).bunnyhopReleaseBuild === true;
-  } catch {
-    return false;
-  }
-}
-const releaseBuild = isReleaseBuild();
+const packaged = (() => {
+  try { return JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')); } catch { return {}; }
+})();
+const releaseBuild = packaged.bunnyhopReleaseBuild === true;
+/* A build for trying updates (update-check.mjs updateSource) keeps to its own
+   folder, so it never touches the player's settings, sign-in or single
+   instance. */
+const updateTest = releaseBuild ? packaged.bunnyhopUpdateTest : undefined;
 const smoke = !releaseBuild && process.env.BUNNYHOP_SMOKE ? process.env.BUNNYHOP_SMOKE : null;
 app.setName('Bunnyhop');
-app.setPath('userData', smoke && process.env.BUNNYHOP_SETTINGS_FILE ? path.join(path.dirname(process.env.BUNNYHOP_SETTINGS_FILE), 'profile') : path.join(app.getPath('appData'), 'Bunnyhop'));
+app.setPath('userData', smoke && process.env.BUNNYHOP_SETTINGS_FILE ? path.join(path.dirname(process.env.BUNNYHOP_SETTINGS_FILE), 'profile') : path.join(app.getPath('appData'), updateTest ? 'Bunnyhop Update Test' : 'Bunnyhop'));
 /* Warnings go to a small file too (client-log.mjs): a packaged Windows app has no console. */
 const clientLog = new ClientLog(path.join(app.getPath('userData'), 'logs', 'client.log'));
 const warnToConsole = console.warn;
@@ -90,7 +93,7 @@ console.warn = (...args) => { warnToConsole(...args); clientLog.write(...args); 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const settingsRoot = path.join(here, 'settings');
 const settingsUrl = 'bunnyhop-settings://app/index.html';
-const settingsFile = process.env.BUNNYHOP_SETTINGS_FILE || defaultSettingsPath();
+const settingsFile = process.env.BUNNYHOP_SETTINGS_FILE || (updateTest ? path.join(app.getPath('userData'), 'client-settings.json') : defaultSettingsPath());
 const vaultRoot = path.join(path.dirname(settingsFile), 'vault');
 const captureVault = path.join(vaultRoot, 'captures');
 const reportVault = path.join(vaultRoot, 'reports');
@@ -111,6 +114,8 @@ const DISCORD_KEYS = Object.freeze(['discordRichPresence', 'privacyMode', 'disco
 const ACTIVITY_KEYS = Object.freeze(['discordShowMap', 'discordJoinLobbies']);
 const UPDATE_CHECK_DELAY = 20_000;
 const UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1000;
+/* After a check or a download that failed. */
+const UPDATE_RETRY = 30 * 60 * 1000;
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'bunnyhop-settings',
@@ -181,7 +186,15 @@ let lastPresenceAt = 0;
 const localStatusWriter = coalescedWriter(raw => { try { writeLocalStatus(raw); } catch(error) {console.warn('[client] local status write failed',error.message);} });
 let lastRunArchiveAt = 0;
 let pendingDeepLinkTarget = null;
+let updater = null;
 let updateStatus = { state: 'disabled' };
+/* The page the game window is on or going to, for updatesQuiet. */
+let gamePage = '';
+let gameListensForUpdate = false;
+/* Restart to update was pressed; Stay on the leave question takes it back. */
+let updateOnQuit = false;
+/* Windows is shutting down or signing out: no time for an installer. */
+let sessionEnding = false;
 /* The game registers its benchmark (game-preload onBenchmark) on every map
    page; a navigation forgets it. */
 let benchmarkReady = false;
@@ -469,10 +482,14 @@ function createGameWindow(target = undefined) {
   });
   gameWindow = win;
   win.on('close', () => rememberWindow(win));
-  win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    if (isMainFrame && !isInPlace) { cancelPendingResultCapture(); queuePresence({kind:'menu'}); setBenchmark(false, false); customCssReady = false; customSkiesReady = false; customSkiesGeneration++; }
+  win.webContents.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
+    if (isMainFrame) { gamePage = url; if (isInPlace) updatesQuiet(); }
+    if (isMainFrame && !isInPlace) { gameListensForUpdate = false; cancelPendingResultCapture(); queuePresence({kind:'menu'}); setBenchmark(false, false); customCssReady = false; customSkiesReady = false; customSkiesGeneration++; }
   });
   if (smoke) runSmoke({ app, win, mode: smoke, launch: startupSettings, createSettingsWindow, showLoadError: details => showLoadError(win, details) });
+  win.on('minimize', updatesQuiet);
+  win.on('restore', updatesQuiet);
+  win.on('session-end', () => { sessionEnding = true; });
   watchGameLoads(win);
   watchGameHealth(win);
   watchSignIn(win);
@@ -597,7 +614,7 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('will-prevent-unload', (event) => {
     const win = BrowserWindow.fromWebContents(contents);
     if (allowUnload({ quitRequested, ask: prompt => dialog.showMessageBoxSync(win, prompt) })) event.preventDefault();
-    else relaunchOnQuit = false;
+    else relaunchOnQuit = updateOnQuit = false;
   });
   contents.on('did-create-window', win => installAuxiliaryHotkeys(win.webContents, win));
   contents.on('will-attach-webview', (event) => event.preventDefault());
@@ -672,6 +689,13 @@ function requestQuit() {
 }
 
 /* app.relaunch() waits for will-quit: Stay on the leave question cancels the quit, and must cancel the restart too. */
+function restartToUpdate() {
+  if (updateStatus.state !== 'ready') return false;
+  updateOnQuit = true;
+  restartClient();
+  return true;
+}
+
 function restartClient() {
   relaunchOnQuit = true;
   app.quit();
@@ -682,6 +706,10 @@ async function quitWhenSent() {
   if (quitting) return;
   quitting = true;
   await settleWrites(gameWrites);
+  if (updater && !sessionEnding) {
+    const { reopens } = await updater.install({ restart: relaunchOnQuit, asked: updateOnQuit, auto: currentSettings.autoUpdate });
+    if (reopens) relaunchOnQuit = false;
+  }
   writesSettled = true;
   app.quit();
 }
@@ -713,33 +741,93 @@ function raiseProcessPriority() {
   applyPriority({ priority: startupSettings.processPriority, metrics: app.getAppMetrics(), gamePid });
 }
 
-/* A notice, not an installer (update-check.mjs). The setting is read at
-   each check, so turning it off in F10 applies at once. */
-function configureUpdates() {
-  if (!app.isPackaged || !releaseBuild || process.env.BUNNYHOP_DISABLE_UPDATES === '1') return;
-  const run = async () => {
-    if (!currentSettings.updates) return;
-    updateStatus = await checkForUpdate({ fetch: net.fetch, currentVersion: version });
-    if (updateStatus.state === 'error') console.warn('[client] update check failed', updateStatus.message);
-    settingsWindow?.webContents.send('update:status', updateStatus);
-    notifyUpdate();
-  };
-  setTimeout(run, UPDATE_CHECK_DELAY);
-  setInterval(run, UPDATE_CHECK_INTERVAL);
+/* Updates (updater.mjs): found and fetched quietly, installed as the player
+   quits. The switches are read at each check, so F10 applies at once. */
+const updateKind = () => packageKind({ platform: process.platform, arch: app.runningUnderARM64Translation ? 'arm64' : process.arch, env: process.env, exe: app.getPath('exe'), exists: existsSync });
+
+/** True when this copy has to go: the installer that replaces it is still at work. */
+async function startUpdates() {
+  if (smoke || !app.isPackaged || !releaseBuild || process.env.BUNNYHOP_DISABLE_UPDATES === '1') return false;
+  const source = updateSource(updateTest);
+  if (!source) return false;
+  const kind = updateKind();
+  updater = new Updater({
+    ...source,
+    root: path.join(app.getPath('userData'), 'updates'),
+    version,
+    kind,
+    self: await canInstall(kind),
+    fetch: (url, options) => net.fetch(url, options),
+    install: (file, options) => installUpdate(kind, file, options),
+    mark: markDownloaded,
+    log: (...args) => console.warn('[client]', ...args),
+    onStatus: showUpdate,
+  });
+  const { installing, version: next } = await updater.start();
+  if (!installing) {
+    showUpdate(updater.status);
+    return false;
+  }
+  updater = null;
+  console.warn('[client] started while', next, 'was being installed');
+  /* The installer closes any copy it finds. Say so and get out of its way. */
+  if (Notification.isSupported()) new Notification({ title: 'Bunnyhop is updating', body: 'Open it again in a few seconds.' }).show();
+  setTimeout(() => app.exit(0), 700);
+  return true;
 }
 
+function showUpdate(status) {
+  updateStatus = { ...status, kind: updateKind() };
+  if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('update:status', updateStatus);
+  sendUpdate();
+}
+
+function sendUpdate() {
+  if (gameListensForUpdate && gameWindow && !gameWindow.isDestroyed()) gameWindow.webContents.send('client:update', { state: updateStatus.state, version: updateStatus.version });
+}
+
+/* Downloads run only while nothing can be lost to them: on a page of the site
+   that isn't a map, a room or a replay, or with the window minimized. */
+function updatesQuiet() {
+  if (!updater) return;
+  const open = gameWindow && !gameWindow.isDestroyed();
+  updater.setQuiet(Boolean(open) && (gameWindow.isMinimized() || (pendingPresence.kind === 'menu' && isMenuUrl(gamePage))));
+}
+
+function scheduleUpdates() {
+  if (!updater) return;
+  const run = async () => {
+    let status = updater.status;
+    if (currentSettings.autoUpdate || currentSettings.updates) status = await updater.check({ auto: currentSettings.autoUpdate });
+    notifyUpdate();
+    setTimeout(run, status.state === 'error' ? UPDATE_RETRY : UPDATE_CHECK_INTERVAL);
+  };
+  setTimeout(run, UPDATE_CHECK_DELAY);
+}
+
+/** The browser's download of this copy's file: the way out when the client can't do it. */
 function openUpdatePage() {
-  if (updateStatus.state !== 'available' || !isReleasePage(updateStatus.page)) return { opened: false };
-  /* The file this copy was installed from, so nobody has to pick one of six on the release page. */
-  const kind = packageKind({ platform: process.platform, arch: app.runningUnderARM64Translation ? 'arm64' : process.arch, env: process.env, exe: app.getPath('exe'), exists: existsSync });
-  shell.openExternal(installerUrl(updateStatus, kind) || updateStatus.page).catch((error) => console.warn('[client] external open failed', error.message));
+  const url = updater?.browserUrl();
+  if (!url) return { opened: false };
+  shell.openExternal(url).catch((error) => console.warn('[client] external open failed', error.message));
   return { opened: true };
 }
 
-/* Once per version, and never during a run: it waits for the next menu or
-   results screen. */
+/** A checked download this copy can't install itself: the Mac's disk image opens, a zip or deb shows in its folder. */
+async function openSavedUpdate() {
+  const saved = await updater?.savedFile();
+  if (!saved) return { opened: false, error: 'The downloaded file is gone. Check for updates again.' };
+  if (process.platform !== 'darwin') { shell.showItemInFolder(saved.path); return { opened: true }; }
+  const error = await shell.openPath(saved.path);
+  return { opened: error === '', error: error || undefined };
+}
+
+/* Only for a copy that won't do it by itself, and only while the page doesn't
+   say it on the home screen (client:update). Once per version, and never
+   during a run: it waits for the next menu or results screen. */
 function notifyUpdate() {
-  if (updateStatus.state !== 'available' || notifiedUpdate === updateStatus.version || pendingPresence.kind === 'playing') return;
+  if (gameListensForUpdate) return;
+  if (updateStatus.state !== 'available' || !currentSettings.updates || notifiedUpdate === updateStatus.version || pendingPresence.kind === 'playing') return;
   if (!Notification.isSupported()) return;
   notifiedUpdate = updateStatus.version;
   const notice = new Notification({ title: `Bunnyhop ${updateStatus.version} is available`, body: 'Click to download it. F10 → Client has it too.' });
@@ -820,6 +908,7 @@ function queuePresence(raw, immediate = false) {
   pendingPresence = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : { kind: 'menu' };
   if (pendingPresence.kind !== 'results') cancelPendingResultCapture();
   localStatusWriter.update(pendingPresence);
+  updatesQuiet();
   notifyUpdate();
   if (!discordClient) return;
   clearTimeout(presenceTimer);
@@ -996,6 +1085,7 @@ function installIpc() {
     const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     currentSettings = withRuntimeOverrides(saveSettings(settingsFile, { ...input, customCssPath: before.customCssPath }));
     if (!currentSettings.capturePersonalBests || !currentSettings.localRunVault) cancelPendingResultCapture();
+    if (before.autoUpdate !== currentSettings.autoUpdate) updater?.setAuto(currentSettings.autoUpdate);
     gameWindow?.webContents.send('client:settings', publicClientSettings());
     /* The window saves on every change, so Discord reconnects only when its
        own switches change. */
@@ -1035,6 +1125,20 @@ function installIpc() {
   ipcMain.handle('settings:cache-size', async (event) => { requireSettingsSender(event); return { bytes: await contentCache.size() }; });
   ipcMain.handle('settings:cache-clear', async (event) => { requireSettingsSender(event); await contentCache.clear(); return { bytes: await contentCache.size() }; });
   ipcMain.handle('settings:open-update', (event) => { requireSettingsSender(event); return openUpdatePage(); });
+  ipcMain.handle('settings:check-updates', async (event) => {
+    requireSettingsSender(event);
+    await updater?.check({ manual: true });
+    // The player has seen it.
+    if (updateStatus.version) notifiedUpdate = updateStatus.version;
+    return updateStatus;
+  });
+  ipcMain.handle('settings:download-update', (event) => { requireSettingsSender(event); updater?.download({ asked: true }); });
+  ipcMain.handle('settings:open-saved-update', (event) => { requireSettingsSender(event); return openSavedUpdate(); });
+  ipcMain.handle('settings:install-update', (event) => { requireSettingsSender(event); return restartToUpdate(); });
+  ipcMain.handle('client:install-update', (event) => { requireGameSender(event); return restartToUpdate(); });
+  ipcMain.on('client:update-listening', (event) => {
+    try { requireGameSender(event); gameListensForUpdate = true; sendUpdate(); } catch (error) { console.warn('[client] update status refused', error.message); }
+  });
   ipcMain.handle('settings:benchmark-start', (event) => { requireSettingsSender(event); return startBenchmark(); });
   ipcMain.on('client:benchmark-ready', (event) => {
     try { requireGameSender(event); setBenchmark(true, false); } catch (error) { console.warn('[client] benchmark refused', error.message); }
@@ -1133,11 +1237,12 @@ app.whenReady().then(async () => {
   configureSession(session.defaultSession);
   if (smoke && smoke !== 'live' && smoke !== 'hold') installSmokeFixture(protocol);
   installIpc();
+  if (await startUpdates()) return;
   /* The game runs without its extras: with the run vault's folder blocked, startup used to end here with no window at all. */
   try { ensureVaults(); } catch (error) { console.warn('[client] run vault unavailable', error.message); }
   customCss.watch(currentSettings.customCssPath);
   app.on('certificate-error', (_event, _contents, _url, _error, _certificate, callback) => callback(false));
-  if (app.isPackaged && !smoke) {
+  if (app.isPackaged && !smoke && !updateTest) {
     app.setAsDefaultProtocolClient('bunnyhop');
     /* Discord launches discord-<application id>:// when a friend presses Join
        and the client is closed; the join itself arrives over RPC once it runs. */
@@ -1150,7 +1255,8 @@ app.whenReady().then(async () => {
   });
 
   app.on('second-instance', (_event, argv) => {
-    if (quitting || quitRequested) return;
+    // Started again while it was closing: it opens once it has closed.
+    if (quitting || quitRequested) { relaunchOnQuit = true; return; }
     const target = deepLinkFrom(argv);
     if (!gameWindow) createGameWindow(target || undefined);
     else if (!navigateDeepLink(target)) showGameWindow();
@@ -1158,7 +1264,7 @@ app.whenReady().then(async () => {
   createGameWindow(pendingDeepLinkTarget || deepLinkFrom(process.argv) || undefined);
   pendingDeepLinkTarget = null;
   raiseProcessPriority();
-  if (!smoke) configureUpdates();
+  scheduleUpdates();
   await configureDiscord();
   queuePresence(pendingPresence, true);
 
@@ -1197,6 +1303,8 @@ app.on('will-quit', (event) => {
   customSkies.close();
   cancelPendingResultCapture();
   stopDiscord();
-  if (relaunchOnQuit) app.relaunch();
+  if (!relaunchOnQuit) return;
+  if (updateKind() === 'appimage') relaunchAppImage(process.argv.slice(1));
+  else app.relaunch();
 });
 app.on('window-all-closed', () => { quitWhenSent(); });

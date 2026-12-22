@@ -31,6 +31,10 @@ contextBridge.exposeInMainWorld('bunnyhopSettings', Object.freeze({
     ipcRenderer.on('update:status', wrapped);
     return () => ipcRenderer.removeListener('update:status', wrapped);
   },
+  checkUpdates: () => ipcRenderer.invoke('settings:check-updates'),
+  downloadUpdate: () => ipcRenderer.invoke('settings:download-update'),
+  installUpdate: () => ipcRenderer.invoke('settings:install-update'),
+  openSavedUpdate: () => ipcRenderer.invoke('settings:open-saved-update'),
   openUpdate: () => ipcRenderer.invoke('settings:open-update'),
   startBenchmark: () => ipcRenderer.invoke('settings:benchmark-start'),
   onBenchmarkState: (listener) => {

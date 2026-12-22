@@ -76,3 +76,11 @@ test('a GPU backend is only asked for where it exists', () => {
   assert.deepEqual(buildFlags({ gpuBackend: 'vulkan' }, 'linux'), ['--use-angle=vulkan']);
   assert.deepEqual(buildFlags({ gpuBackend: 'opengl' }, 'darwin'), ['--use-angle=gl']);
 });
+
+test('updates are automatic, except for whoever had turned update notices off', () => {
+  assert.equal(sanitizeSettings({}).autoUpdate, true);
+  assert.equal(sanitizeSettings({ version: 3, updates: true }).autoUpdate, true);
+  assert.equal(sanitizeSettings({ version: 3, updates: false }).autoUpdate, false);
+  assert.equal(sanitizeSettings({ version: 3, updates: false, autoUpdate: true }).autoUpdate, true);
+  assert.equal(sanitizeSettings({ autoUpdate: 'yes' }).autoUpdate, true);
+});

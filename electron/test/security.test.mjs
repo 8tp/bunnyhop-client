@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deepLinkFrom,deepLinkTarget,downloadDecision,sanitizeRunSummary,isArchivableRun,settingsAssetName} from '../security.mjs';
-import {isGameUrl,isAllowedNavigation,isSignInUrl,newWindowTarget,signInKey,buildFlags} from '../policy.mjs';
+import {isGameUrl,isAllowedNavigation,isMenuUrl, isSignInUrl,newWindowTarget,signInKey,buildFlags} from '../policy.mjs';
 import {sanitizeSettings,applyPreset} from '../settings.mjs';
 test('trusted navigation rejects spoofed hosts, credentials and local files',()=>{
  for(const u of ['https://bunnyhop.lol.evil.test','http://bunnyhop.lol/','file:///etc/passwd','https://user@bunnyhop.lol/']) assert.equal(isGameUrl(u),false);
@@ -50,4 +50,9 @@ test('a sign-in page has keys to get back, and every other key is its own',()=>{
  assert.deepEqual(['Escape','F10','F11','a','ArrowLeft','F9'].map(k=>press(k)),['ask','settings','fullscreen',null,null,null]);
  assert.equal(press('ArrowLeft',{alt:true}),'back');
  for(const more of [{control:true},{isAutoRepeat:true},{type:'keyUp'},{shift:true}]) assert.equal(press('Escape',more),null);
+});
+
+test('only pages with nothing being played count as menus', () => {
+  for (const url of ['https://bunnyhop.lol/', 'https://bunnyhop.lol/?client=bunnyhop-client%2F0.2.7', 'https://bunnyhop.lol/leaderboards', 'https://www.bunnyhop.lol/#x']) assert.equal(isMenuUrl(url), true, url);
+  for (const url of ['https://bunnyhop.lol/?map=bhop_x', 'https://bunnyhop.lol/?client=a&server=b', 'https://bunnyhop.lol/?replay=1', 'https://discord.com/', 'data:text/html,x', '', undefined]) assert.equal(isMenuUrl(url), false, String(url));
 });

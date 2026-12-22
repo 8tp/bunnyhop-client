@@ -194,11 +194,18 @@
         <div class="set-cols">
           <div class="set-group">
             <div class="set-group-rows">
-              <div class="set-row" data-help="The client reads a signed release note from GitHub at launch and every 6 hours. Nothing is downloaded or installed for you.">
-                <span class="set-name">Updates<small id="update-status" class="set-hint"></small></span>
-                <button type="button" class="btn btn-sm primary" id="open-update" hidden>Download</button>
+              <div class="set-row" data-help="Asks for a newer version now, whatever the switch below says. Only files signed by the maintainer are ever installed.">
+                <span class="set-name">Updates<small id="update-status" class="set-hint" role="status"></small></span>
+                <span class="set-buttons">
+                  <button type="button" class="btn btn-sm" id="check-updates">Check for updates</button>
+                  <button type="button" class="btn btn-sm primary" id="update-action" hidden></button>
+                </span>
               </div>
-              <div class="set-row" data-help="Tell me when a new client version is out.">
+              <div class="set-row" id="auto-update-row" data-help="New versions download while you're in the menus and install when you quit. Never during a run, and the client never restarts by itself.">
+                <label class="set-name" for="s-autoupdate">Update automatically</label>
+                <input id="s-autoupdate" class="switch" type="checkbox" name="autoUpdate">
+              </div>
+              <div class="set-row" id="update-notices-row" data-help="Tell me when a new client version is out.">
                 <label class="set-name" for="s-updates">Update notices</label>
                 <input id="s-updates" class="switch" type="checkbox" name="updates">
               </div>

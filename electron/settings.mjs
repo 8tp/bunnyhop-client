@@ -28,6 +28,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   capturePersonalBests: false,
   showDiagnosticsOnStart: false,
   updates: true,
+  autoUpdate: true,
   discordRichPresence: true,
   discordApplicationId: BUNNYHOP_DISCORD_APPLICATION_ID,
   discordShowMap: true,
@@ -129,6 +130,8 @@ export function sanitizeSettings(raw = {}) {
     capturePersonalBests: bool(input.capturePersonalBests, base.capturePersonalBests),
     showDiagnosticsOnStart: bool(input.showDiagnosticsOnStart, base.showDiagnosticsOnStart),
     updates: bool(input.updates, base.updates),
+    /* New in 0.2.7. Whoever had turned update notices off keeps updating by hand. */
+    autoUpdate: bool(input.autoUpdate, input.updates === false ? false : base.autoUpdate),
     discordRichPresence: bool(input.discordRichPresence, base.discordRichPresence),
     discordApplicationId: /^\d{17,20}$/.test(String(input.discordApplicationId || '')) ? String(input.discordApplicationId) : BUNNYHOP_DISCORD_APPLICATION_ID,
     discordShowMap: bool(input.discordShowMap, base.discordShowMap),

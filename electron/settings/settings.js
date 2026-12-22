@@ -157,12 +157,62 @@ function discord(value) {
   el.dataset.tone = tone;
   el.title = value?.message || '';
 }
+/* Why a copy that can't replace itself can't. */
+const BY_HAND = {
+  'win-zip': 'The zip can’t update itself. The installer version can.',
+  'mac-arm64': 'The Mac app can’t update itself. Download it, then drag it to Applications.',
+  'mac-x64': 'The Mac app can’t update itself. Download it, then drag it to Applications.',
+  deb: 'The .deb can’t update itself. The AppImage can.',
+  appimage: 'This AppImage is in a folder the client can’t write to.',
+  'win-setup': 'The client’s update folder can’t be used.',
+};
+let updateState = {};
+let updateAction = null;
 function update(value) {
-  const text = { available: `${value.version} is out`, current: 'Up to date', error: 'Last check failed' }[value?.state] || '';
-  $('#update-status').textContent = text;
-  $('#update-status').title = value?.state === 'available' ? value.notes || '' : value?.message || '';
-  $('#open-update').hidden = value?.state !== 'available';
+  updateState = value || {};
+  const { state, version, percent = 0, message, self, kind, failed, refused } = updateState;
+  const auto = $('#s-autoupdate').checked;
+  const texts = {
+    disabled: 'This build doesn’t look for updates',
+    idle: 'Not checked yet',
+    checking: 'Checking…',
+    current: `Up to date (${version})`,
+    available: failed ? `${version} is out, but couldn’t be installed here. Download it` : `${version} is out`,
+    later: `${version} is on its way. Check for updates to get it now`,
+    held: `${version} is on hold for now. Nothing to do`,
+    waiting: `${version} found. It downloads when you’re in the menus`,
+    downloading: `${version} found. Downloading, ${percent}%`,
+    ready: auto ? `${version} is ready. It installs when you quit` : `${version} is ready`,
+    saved: `${version} is downloaded and checked`,
+    error: version ? `Couldn’t get ${version}: ${message}` : `Couldn’t check: ${message}`,
+  };
+  const hint = $('#update-status');
+  hint.textContent = texts[state] || '';
+  hint.dataset.tone = state === 'error' || failed ? 'bad' : '';
+  hint.title = updateState.notes || '';
+  $('#check-updates').disabled = state === 'checking' || state === 'downloading' || state === 'disabled';
+  updateAction = {
+    ready: ['Restart to update', () => api.installUpdate()],
+    saved: ['Open', () => api.openSavedUpdate()],
+    available: ['Download', () => (failed ? api.openUpdate() : api.downloadUpdate())],
+    error: version && !refused ? ['Download in browser', () => api.openUpdate()] : null,
+  }[state] || null;
+  $('#update-action').hidden = !updateAction;
+  if (updateAction) $('#update-action').textContent = updateAction[0];
+  const byHand = self === false;
+  const row = $('#auto-update-row');
+  $('#s-autoupdate').hidden = byHand;
+  row.querySelector('label').textContent = byHand ? BY_HAND[kind] || '' : 'Update automatically';
+  row.querySelector('label').classList.toggle('dim', byHand);
+  $('#update-notices-row').hidden = !byHand && auto;
 }
+$('#s-autoupdate').addEventListener('change', () => update(updateState));
+$('#update-action').onclick = async () => {
+  try {
+    const result = await updateAction?.[1]();
+    if (result?.error) show(result.error, 'bad');
+  } catch (error) { show(error.message, 'bad'); }
+};
 
 /* ---- custom CSS: the file's name under the label, its full path on hover */
 function customCss(value) {
@@ -318,7 +368,7 @@ const ACTIONS = {
   'open-vault': [() => api.openVault(), null],
   capture: [() => api.capture(), 'Screenshot saved.'],
   'export-report': [() => api.exportReport(), 'Report saved.'],
-  'open-update': [() => api.openUpdate(), null],
+  'check-updates': [() => api.checkUpdates().then(update), null],
   relaunch: [() => api.relaunch(), null],
   'reload-game': [() => api.reloadGame(), null],
   'css-choose': [() => api.chooseCustomCss(), null],

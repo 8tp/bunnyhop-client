@@ -34,8 +34,22 @@ ipcRenderer.on('client:custom-skies', (_event, subscription, skies) => {
     try { target.listener(skies); } catch {}
   }
 });
+/* The client's own update: its state and version, and nothing about this computer. */
+let updateListener = null;
+ipcRenderer.on('client:update', (_event, value) => { if (updateListener) try { updateListener({state:text(value?.state,16),version:text(value?.version,16)}); } catch {} });
 contextBridge.exposeInMainWorld('bunnyhopClient', Object.freeze({
   version: 1,
+  /* This client looks after its own updates (0.2.7 and later), so the site
+     leaves out its own line about old versions. */
+  selfUpdates: true,
+  onUpdate: listener => {
+    if (typeof listener !== 'function') return () => {};
+    updateListener = listener;
+    ipcRenderer.send('client:update-listening');
+    return () => { if (updateListener === listener) updateListener = null; };
+  },
+  /* Restart to update: true when an update is ready and the client is on its way out. */
+  installUpdate: () => ipcRenderer.invoke('client:install-update'),
   onCustomSkies: listener => {
     if (typeof listener !== 'function') return () => {};
     const subscription = ++nextSkySubscription;

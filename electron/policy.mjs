@@ -23,6 +23,12 @@ export function isAllowedNavigation(value) {
   return Boolean(u && !u.username && !u.password && u.protocol === 'https:' && (isGameUrl(value) || AUTH_NAV_ORIGINS.includes(u.origin)));
 }
 
+/** A page of the site with nothing being played on it: maps, rooms and replays are all in the address's ?. */
+export function isMenuUrl(value) {
+  const u = parse(value);
+  return isGameUrl(value) && [...u.searchParams.keys()].every((key) => key === 'client');
+}
+
 /** Discord's pages, in the game window only to sign in. */
 export function isSignInUrl(value) {
   const u = parse(value);

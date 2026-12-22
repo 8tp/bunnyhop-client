@@ -18,6 +18,8 @@ files:
   - electron/process-priority.mjs
   - electron/smoke.mjs
   - electron/update-check.mjs
+  - electron/updater.mjs
+  - electron/install-update.mjs
   - electron/content-cache.mjs
   - electron/coalesced-writer.mjs
   - electron/branding.mjs

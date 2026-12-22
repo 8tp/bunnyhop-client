@@ -102,6 +102,7 @@ svg.icon { display: block; flex: none; width: 1em; height: 1em; fill: none; stro
 .set-row:hover, .set-row:focus-within { background: var(--raise-2); }
 .set-row:focus-within::before { content: ""; position: absolute; left: 0; top: 18%; bottom: 18%; width: 3px; border-radius: 2px; background: var(--amber); }
 .set-row.off .set-name { color: var(--cream-3); }
+.set-name.dim { color: var(--cream-3); }
 .set-name { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; font-weight: 600; font-size: var(--fs-md); line-height: 1.25; }
 label.set-name { cursor: pointer; }
 .set-hint { font-size: var(--fs-xs); font-weight: 500; color: var(--cream-3); line-height: 1.3; }
