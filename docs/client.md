@@ -128,7 +128,24 @@ Replays (`.bhr`), images, videos and settings exports the game offers to downloa
 
 ## Updates
 
-Release builds check GitHub for a new version at launch and every 6 hours. The release note is signed; one that doesn't match the client's key is ignored. A new version shows in F10 → Client and as one notification, never during a run. **Download** in either one gets the file your copy came from: the Windows installer or zip, the Mac's dmg, the AppImage or the deb. You install it yourself.
+The client looks for a new version 20 seconds after it starts and every 6 hours while it's open. **F10 → Client → Check for updates** looks at once and always answers: up to date, found and downloading, ready, on hold, or what went wrong.
+
+What happens next depends on the copy you have:
+
+| Copy | |
+| --- | --- |
+| Windows installer, AppImage | Updates itself |
+| Windows zip, Mac, `.deb`, an AppImage in a folder you can't write to | **Download** in F10 gets the right file and checks it, then **Open** shows it (on a Mac, opens it). You do the last step |
+
+**How it updates itself.** The new version downloads while you're in the menus or the window is minimized, at 4 MB/s at most. Entering a map stops the download; back in the menu it goes on where it stopped. When it's done, one line in F10 and on the home screen says so. It installs when you quit, or at once with **Restart to update**, which opens the client again afterwards. The client never restarts by itself, and opens no window to tell you. On Windows the install takes a few seconds after the client has closed; started in that moment, the client asks you to open it again shortly.
+
+Settings, sign-in, the vault, skies and saved maps are not in the program's folder, so an update doesn't touch them.
+
+**Switching it off.** With **Update automatically** off, the client only tells you: a line in F10 and on the home screen, and with **Update notices** on, one notification, never during a run. **Download** in F10 still gets and installs a version when you want it.
+
+**What it checks.** The release note names each file, its size and its SHA-256, and is signed with the release key; the client carries the public half. A note with a wrong signature, an older or equal version, a file for another system, or a download that doesn't match is refused, and the file deleted. Signature and file are checked again right before the install. Downloads wait in `updates` in the client's data folder, which other accounts on the computer can't write to. bunnyhop.lol can also put a version on hold; then nothing downloads or installs until that's lifted.
+
+**When it fails,** your version stays as it is. The client tries again later by itself. After two installs that didn't take, it stops trying that version and offers the download in your browser.
 
 ## Files on disk
 
@@ -137,6 +154,7 @@ Release builds check GitHub for a new version at launch and every 6 hours. The r
 | Settings | `%APPDATA%\Bunnyhop\client-settings.json` | `~/Library/Application Support/Bunnyhop/client-settings.json` | `~/.config/bunnyhop/client-settings.json` |
 | Vault | `%APPDATA%\Bunnyhop\vault` | `~/Library/Application Support/Bunnyhop/vault` | `~/.config/bunnyhop/vault` |
 | Map cache | `%APPDATA%\Bunnyhop\content-cache` | `~/Library/Application Support/Bunnyhop/content-cache` | `~/.config/Bunnyhop/content-cache` |
+| Updates | `%APPDATA%\Bunnyhop\updates` | `~/Library/Application Support/Bunnyhop/updates` | `~/.config/Bunnyhop/updates` |
 | Log | `%APPDATA%\Bunnyhop\logs` | `~/Library/Application Support/Bunnyhop/logs` | `~/.config/Bunnyhop/logs` |
 
 On Linux, `XDG_CONFIG_HOME` replaces `~/.config` for the settings and vault.
