@@ -20,7 +20,10 @@ MCowBQYDK2VwAyEARKy2xBqEAMieXg0d2Okq0hBjfiVOEK89F104JN62A98=
 `;
 /* A spare, so a lost first key doesn't cut installed copies off (docs/releases.md).
    `npm run release:keygen -- --spare` fills it in. */
-export const SPARE_PUBLIC_KEY = '__SPARE_PUBLIC_KEY__';
+export const SPARE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAXquqxelobPVC572kwiRi6Mn87lEwwnG2vCTh2hpkhr0=
+-----END PUBLIC KEY-----
+`;
 export const RELEASE_PUBLIC_KEYS = Object.freeze([RELEASE_PUBLIC_KEY, SPARE_PUBLIC_KEY].filter((key) => key.includes('BEGIN PUBLIC KEY')));
 const MAX_FEED_BYTES = 64 * 1024;
 /* Far above any release (about 150 MB); a note asking for more is wrong. */
