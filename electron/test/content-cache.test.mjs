@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -24,6 +24,37 @@ test('cache persists across instances, separates versions, and rejects corrupt f
   assert.equal(await restarted.get(hash(first)), null);
   assert.equal(await restarted.put(hash(first), second), false);
   assert.equal(await restarted.get(hash(first)), null);
+});
+
+test('the cache stays under its limit, dropping what was unused for longest, and clears only its own files', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'bunnyhop-cache-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cache = new ContentCache(root, { maxTotal: 250 });
+  const map = n => Buffer.alloc(100, n);
+  const key = n => hash(map(n));
+  for (const n of [1, 2]) {
+    assert.equal(await cache.put(key(n), map(n)), true);
+    await utimes(cache.file(key(n)), n, n);
+  }
+  assert.equal(await cache.size(), 200);
+  // Opened again: 2 is now the one unused for longest.
+  assert.ok(await cache.get(key(1)));
+  assert.equal(await cache.put(key(3), map(3)), true);
+  assert.equal(await cache.size(), 200);
+  assert.equal(await cache.get(key(2)), null);
+  assert.ok(await cache.get(key(1)));
+  assert.ok(await cache.get(key(3)));
+  // One file over the limit by itself still loads once and is kept.
+  const small = new ContentCache(root, { maxTotal: 50 });
+  assert.equal(await small.put(key(4), map(4)), true);
+  assert.ok(await small.get(key(4)));
+  await mkdir(path.join(root, 'ab'), { recursive: true });
+  await writeFile(path.join(root, 'ab', 'notes.txt'), 'mine');
+  await writeFile(path.join(root, 'readme.txt'), 'mine');
+  await cache.clear();
+  assert.equal(await cache.size(), 0);
+  assert.equal(await readFile(path.join(root, 'ab', 'notes.txt'), 'utf8'), 'mine');
+  assert.equal(await readFile(path.join(root, 'readme.txt'), 'utf8'), 'mine');
 });
 
 test('invalid keys and unavailable storage are nonfatal misses', async t => {

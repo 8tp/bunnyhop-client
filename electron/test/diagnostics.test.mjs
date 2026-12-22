@@ -14,6 +14,13 @@ test('display choice respects an exact display and the highest-refresh preferenc
   assert.equal(chooseDisplay(displays, { preferredDisplay: 'display:999', preferHighestRefresh: false }, displays[0]).id, 1);
 });
 
+test('highest refresh leaves the primary display only for one that is really faster', () => {
+  const primary = { id: 5, displayFrequency: 143.97 };
+  const settings = { preferredDisplay: 'primary', preferHighestRefresh: true };
+  assert.equal(chooseDisplay([{ id: 4, displayFrequency: 144 }, primary], settings, primary).id, 5);
+  assert.equal(chooseDisplay([{ id: 4, displayFrequency: 165 }, primary], settings, primary).id, 4);
+});
+
 test('public display facts contain no native Electron objects', () => {
   assert.deepEqual(publicDisplays(displays)[1], {
     id: '2', label: 'Fast', primary: false, frequency: 240, scaleFactor: 1,

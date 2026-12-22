@@ -8,7 +8,8 @@ window.addEventListener('keydown', event => {
   if (!event.isTrusted) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  ipcRenderer.send('client:hotkey', event.key);
+  // Held down, F11 would flicker and F9 would stack save dialogs.
+  if (!event.repeat) ipcRenderer.send('client:hotkey', event.key);
 }, true);
 
 const text = (v,n=80) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,n);
@@ -33,8 +34,22 @@ ipcRenderer.on('client:custom-skies', (_event, subscription, skies) => {
     try { target.listener(skies); } catch {}
   }
 });
+/* The client's own update: its state and version, and nothing about this computer. */
+let updateListener = null;
+ipcRenderer.on('client:update', (_event, value) => { if (updateListener) try { updateListener({state:text(value?.state,16),version:text(value?.version,16)}); } catch {} });
 contextBridge.exposeInMainWorld('bunnyhopClient', Object.freeze({
   version: 1,
+  /* This client looks after its own updates (0.2.7 and later), so the site
+     leaves out its own line about old versions. */
+  selfUpdates: true,
+  onUpdate: listener => {
+    if (typeof listener !== 'function') return () => {};
+    updateListener = listener;
+    ipcRenderer.send('client:update-listening');
+    return () => { if (updateListener === listener) updateListener = null; };
+  },
+  /* Restart to update: true when an update is ready and the client is on its way out. */
+  installUpdate: () => ipcRenderer.invoke('client:install-update'),
   onCustomSkies: listener => {
     if (typeof listener !== 'function') return () => {};
     const subscription = ++nextSkySubscription;
@@ -47,6 +62,8 @@ contextBridge.exposeInMainWorld('bunnyhopClient', Object.freeze({
   cacheContent: (hash, bytes) => ipcRenderer.invoke('client:cache-put', hash, bytes),
   getSettings: () => ipcRenderer.invoke('client:public-settings'),
   openSettings: () => ipcRenderer.invoke('client:open-settings'),
+  /* Exit game in the game's menus: the app closes its windows and quits. */
+  quit: () => ipcRenderer.invoke('client:quit'),
   setFullscreen: value => ipcRenderer.invoke('client:fullscreen', value === true),
   setPresence: (v={}) => ipcRenderer.send('client:presence', {kind:text(v.kind,16),mapId:text(v.mapId),mapName:text(v.mapName),mapImage:typeof v.mapImage === 'string' ? v.mapImage.slice(0,256) : null,style:text(v.style,32),mode:text(v.mode,16),startedAt:number(v.startedAt),room:room(v.room)}),
   resultSettled: archiveId => ipcRenderer.send('client:result-settled', text(archiveId,64)),

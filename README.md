@@ -81,7 +81,7 @@ sudo apt install ./Bunnyhop-*-linux-amd64.deb
 
 </details>
 
-Every release lists its files' checksums in `SHA256SUMS`. The client tells you when a new version is out. It never downloads or installs anything by itself.
+Every release lists its files' checksums in `SHA256SUMS`. From 0.2.7 the Windows installer and the AppImage keep themselves up to date: new versions download in the menus and install when you quit. You can turn that off in F10 → Client. The other files tell you when a new version is out ([how updates work](docs/client.md#updates)).
 
 ## Keys
 

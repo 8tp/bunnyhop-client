@@ -6,7 +6,7 @@ One rule shapes all of it: **the client never changes gameplay.** Input, physics
 
 ## Settings
 
-Press <kbd>F10</kbd> anywhere to open the settings window. Every change saves at once. Changes to the window or rendering show a restart bar; restart from there when you're ready.
+Press <kbd>F10</kbd> in the game to open the settings window. Every change saves at once. Changes to the window or rendering show a restart bar; restart from there when you're ready.
 
 ### Profiles
 
@@ -26,9 +26,13 @@ No profile uncaps the frame rate. To draw past your refresh rate, turn on **Exce
 ### Other options
 
 - **Display.** Primary, highest refresh, or a specific monitor.
-- **GPU backend.** Automatic, Direct3D 11 (Windows), Vulkan or OpenGL. Leave it on Automatic unless the game fails to start or stutters.
+- **GPU backend.** Automatic, Direct3D 11 (Windows), Vulkan or OpenGL. Leave it on Automatic unless the game fails to start or stutters. If the game can't draw with the one you picked, the client offers to restart with Automatic.
 - **Force 100% scale.** Renders at 1:1 whatever the system's display scale is.
 - **Uncap the whole browser.** Experimental. It lifts the frame limit for the menus and compositor as well, and often feels worse than Exceed monitor FPS. While it's on, the game waits for the GPU before drawing each frame, so frames can't pile up.
+
+### Fullscreen
+
+<kbd>F11</kbd> switches between fullscreen and a window, and so does the fullscreen switch in the game. The window keeps the size and place you gave it. A launch with `--kiosk` stays fullscreen.
 
 ### Launch options
 
@@ -84,7 +88,22 @@ The client hands the game the file's text and name and nothing else: no images, 
 
 Maps and their shared textures, models and sounds are kept on disk after the first download, so later loads, even after a restart, read them from there. Every file is checked against its SHA-256 hash when it's saved and again when it's read; a damaged file is thrown away and downloaded again.
 
-The cache fills only with what you play. It skips files over 512 MB and stops writing when the disk would have less than 512 MB free. To clear it, quit the client and delete the `content-cache` folder.
+The cache fills only with what you play. It holds up to 10 GB; past that, the maps you haven't played for longest go first. It skips files over 512 MB and stops writing when the disk would have less than 512 MB free. **F10 → Client → Saved maps** shows its size, and **Clear** empties it.
+
+## Closing mid-run
+
+During a timed run, closing the window (its close button, Alt+F4, Cmd+W), quitting (Cmd+Q) or restarting from F10 asks "Leave the run?" first, as a browser tab asks "Leave site?". Stay keeps you in the run; Leave closes and the run isn't saved. Exit game in the game's menus asks its own question and then closes the client without a second one.
+
+## When something goes wrong
+
+- **bunnyhop.lol can't be reached**, answers with an error, or hasn't answered after 10 seconds: the client says so, tries again every few seconds, and opens the page you were going to as soon as it can.
+- **The page crashes:** Reload opens it again where you were. After a second crash within a minute it opens the home page.
+- **The page hangs** for 30 seconds: the client asks whether to wait or reload.
+- **Anything else:** F10 → Client → **Reload the game** loads the page again, like Reload in a browser.
+
+## Signing in with Discord
+
+Discord's sign-in page fills the game window for a moment. <kbd>Esc</kbd> asks whether to go back to the game and <kbd>Alt</kbd>+<kbd>←</kbd> goes back at once; <kbd>F10</kbd> and <kbd>F11</kbd> work as in the game. Any other link to Discord opens in your own browser.
 
 ## Links
 
@@ -97,7 +116,7 @@ bunnyhop://replay/run-id
 bunnyhop://open?url=https%3A%2F%2Fbunnyhop.lol%2F
 ```
 
-Every link is checked first, and `open` only accepts a bunnyhop.lol address. Opening a link takes the game window to it, which ends a run in progress.
+Every link is checked first, and `open` only accepts a bunnyhop.lol address. Opening a link takes the game window to it, which ends a run in progress. Only one copy of the client runs at a time: a link, or starting the client again, brings the running game to the front.
 
 ## Voice chat
 
@@ -109,7 +128,24 @@ Replays (`.bhr`), images, videos and settings exports the game offers to downloa
 
 ## Updates
 
-Release builds check GitHub for a new version at launch and every 6 hours. The release note is signed; one that doesn't match the client's key is ignored. A new version shows in F10 → Client and as one notification, never during a run. You download and install it yourself.
+The client looks for a new version 20 seconds after it starts and every 6 hours while it's open. **F10 → Client → Check for updates** looks at once and always answers: up to date, found and downloading, ready, on hold, or what went wrong.
+
+What happens next depends on the copy you have:
+
+| Copy | |
+| --- | --- |
+| Windows installer, AppImage | Updates itself |
+| Windows zip, Mac, `.deb`, an AppImage in a folder you can't write to | **Download** in F10 gets the right file and checks it, then **Open** shows it (on a Mac, opens it). You do the last step |
+
+**How it updates itself.** The new version downloads while you're in the menus or the window is minimized, at 4 MB/s at most. Entering a map stops the download; back in the menu it goes on where it stopped. When it's done, one line in F10 and on the home screen says so. It installs when you quit, or at once with **Restart to update**, which opens the client again afterwards. The client never restarts by itself, and opens no window to tell you. On Windows the install takes a few seconds after the client has closed; started in that moment, the client asks you to open it again shortly.
+
+Settings, sign-in, the vault, skies and saved maps are not in the program's folder, so an update doesn't touch them.
+
+**Switching it off.** With **Update automatically** off, the client only tells you: a line in F10 and on the home screen, and with **Update notices** on, one notification, never during a run. **Download** in F10 still gets and installs a version when you want it.
+
+**What it checks.** The release note names each file, its size and its SHA-256, and is signed with the release key; the client carries the public half. A note with a wrong signature, an older or equal version, a file for another system, or a download that doesn't match is refused, and the file deleted. Signature and file are checked again right before the install. Downloads wait in `updates` in the client's data folder, which other accounts on the computer can't write to. bunnyhop.lol can also put a version on hold; then nothing downloads or installs until that's lifted.
+
+**When it fails,** your version stays as it is. The client tries again later by itself. After two installs that didn't take, it stops trying that version and offers the download in your browser.
 
 ## Files on disk
 
@@ -118,6 +154,8 @@ Release builds check GitHub for a new version at launch and every 6 hours. The r
 | Settings | `%APPDATA%\Bunnyhop\client-settings.json` | `~/Library/Application Support/Bunnyhop/client-settings.json` | `~/.config/bunnyhop/client-settings.json` |
 | Vault | `%APPDATA%\Bunnyhop\vault` | `~/Library/Application Support/Bunnyhop/vault` | `~/.config/bunnyhop/vault` |
 | Map cache | `%APPDATA%\Bunnyhop\content-cache` | `~/Library/Application Support/Bunnyhop/content-cache` | `~/.config/Bunnyhop/content-cache` |
+| Updates | `%APPDATA%\Bunnyhop\updates` | `~/Library/Application Support/Bunnyhop/updates` | `~/.config/Bunnyhop/updates` |
+| Log | `%APPDATA%\Bunnyhop\logs` | `~/Library/Application Support/Bunnyhop/logs` | `~/.config/Bunnyhop/logs` |
 
 On Linux, `XDG_CONFIG_HOME` replaces `~/.config` for the settings and vault.
 
@@ -125,4 +163,4 @@ The vault holds run summaries (`runs/`), PB screenshots (`captures/`), support r
 
 ## Support reports
 
-F10 → Client → Diagnostics shows the client version, displays, GPU and the settings this launch runs with. Export saves the same as a file to attach to a bug report. It holds no account details. It describes your setup; it doesn't measure input latency.
+F10 → Client → Diagnostics shows the client version, displays, GPU and the settings this launch runs with. Export saves the same as a file to attach to a bug report, with the last 200 lines of the client's log: page and GPU crashes, failed loads and errors. Neither holds account details, and the log stays under 512 KB. It describes your setup; it doesn't measure input latency.

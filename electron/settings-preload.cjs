@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('bunnyhopSettings', Object.freeze({
   capture: () => ipcRenderer.invoke('settings:capture'),
   listVault: () => ipcRenderer.invoke('settings:list-vault'),
   vaultScreenshot: (id) => ipcRenderer.invoke('settings:vault-screenshot', String(id ?? '').slice(0, 64)),
+  reloadGame: () => ipcRenderer.invoke('settings:reload-game'),
+  cacheSize: () => ipcRenderer.invoke('settings:cache-size'),
+  clearCache: () => ipcRenderer.invoke('settings:cache-clear'),
   openVault: () => ipcRenderer.invoke('settings:open-vault'),
   onVaultChanged: (listener) => {
     if (typeof listener !== 'function') return () => {};
@@ -28,6 +31,10 @@ contextBridge.exposeInMainWorld('bunnyhopSettings', Object.freeze({
     ipcRenderer.on('update:status', wrapped);
     return () => ipcRenderer.removeListener('update:status', wrapped);
   },
+  checkUpdates: () => ipcRenderer.invoke('settings:check-updates'),
+  downloadUpdate: () => ipcRenderer.invoke('settings:download-update'),
+  installUpdate: () => ipcRenderer.invoke('settings:install-update'),
+  openSavedUpdate: () => ipcRenderer.invoke('settings:open-saved-update'),
   openUpdate: () => ipcRenderer.invoke('settings:open-update'),
   startBenchmark: () => ipcRenderer.invoke('settings:benchmark-start'),
   onBenchmarkState: (listener) => {

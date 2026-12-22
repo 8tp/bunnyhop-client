@@ -58,9 +58,11 @@ for (const key of ['F9', 'F10', 'F11']) {
     assert.deepEqual(messages, [['client:hotkey', key]]);
   });
 
-  test(`${key} preserves the existing repeat and modifier behavior`, () => {
+  test(`${key} works with modifiers held and acts once while held down`, () => {
     const { dispatch, messages } = preload();
-    dispatch(key, { repeat: true, shiftKey: true, ctrlKey: true, altKey: true, metaKey: true });
+    dispatch(key, { shiftKey: true, ctrlKey: true, altKey: true, metaKey: true });
+    const held = dispatch(key, { repeat: true });
+    assert.equal(held.stopped, true, 'the game never sees the repeats either');
     assert.deepEqual(messages, [['client:hotkey', key]]);
   });
 

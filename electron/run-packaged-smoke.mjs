@@ -29,28 +29,45 @@ delete process.env.ELECTRON_RUN_AS_NODE;
 // Keep automated developer builds out of the user's login keychain. This
 // switch is confined to smoke launchers and their disposable profiles.
 const testKeychainArgs = process.platform === 'darwin' ? ['--use-mock-keychain'] : [];
-const child = spawn(executable, testKeychainArgs, {
-  env: {
-    ...process.env,
-    BUNNYHOP_SMOKE: process.env.BUNNYHOP_SMOKE || '1',
-    BUNNYHOP_SETTINGS_FILE: path.join(mkdtempSync(path.join(os.tmpdir(),'bunnyhop-packaged-smoke-')), 'settings.json'),
-    BUNNYHOP_DISABLE_UPDATES: '1',
-  },
-  stdio: 'inherit',
-  windowsHide: true,
-});
-const timer = setTimeout(() => {
-  console.error('Packaged Electron smoke test timed out');
-  child.kill();
-  process.exitCode = 1;
-}, 30_000);
-child.once('error', (error) => {
-  clearTimeout(timer);
-  console.error(error.message);
-  process.exitCode = 1;
-});
-child.once('exit', (code, signal) => {
-  clearTimeout(timer);
-  if (signal) console.error(`Packaged Electron smoke test ended with ${signal}`);
-  process.exitCode = code ?? 1;
-});
+/* BUNNYHOP_SMOKE picks one run; without it, the full run, the two
+   leave-question runs and the second launch (smoke.mjs), one after the other. */
+const modes = process.env.BUNNYHOP_SMOKE ? [process.env.BUNNYHOP_SMOKE] : ['1', 'close', 'close-app', 'second'];
+
+function launch(mode) {
+  const child = spawn(executable, testKeychainArgs, {
+    env: {
+      ...process.env,
+      BUNNYHOP_SMOKE: mode,
+      BUNNYHOP_SETTINGS_FILE: path.join(mkdtempSync(path.join(os.tmpdir(),'bunnyhop-packaged-smoke-')), 'settings.json'),
+      BUNNYHOP_DISABLE_UPDATES: '1',
+    },
+    stdio: 'inherit',
+    windowsHide: true,
+  });
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      console.error('Packaged Electron smoke test timed out');
+      child.kill();
+      resolve(1);
+    }, 30_000);
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      console.error(error.message);
+      resolve(1);
+    });
+    child.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      if (signal) console.error(`Packaged Electron smoke test ended with ${signal}`);
+      resolve(code ?? 1);
+    });
+  });
+}
+
+for (const mode of modes) {
+  const code = await launch(mode);
+  if (code !== 0) {
+    if (modes.length > 1) console.error(`Packaged Electron smoke run "${mode}" failed`);
+    process.exitCode = code;
+    break;
+  }
+}

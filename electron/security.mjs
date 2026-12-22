@@ -39,6 +39,12 @@ export function deepLinkTarget(value) {
   return null;
 }
 
+/** The game address of the first bunnyhop:// link among a launch's arguments, or null. */
+export function deepLinkFrom(argv = []) {
+  const link = argv.find((arg) => typeof arg === 'string' && arg.startsWith('bunnyhop://'));
+  return link ? deepLinkTarget(link) : null;
+}
+
 /* What the game saves to disk: player cards and banners (png), creator and
    settings exports (json), replay video (mp4/webm). Nothing executable,
    nothing an OS would open as a program. */

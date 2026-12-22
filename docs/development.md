@@ -21,10 +21,11 @@ On macOS, every unsigned build gets a new ad hoc signature, so a rebuilt app may
 | `npm run check` | Syntax-check every script |
 | `npm test` | Unit tests, including a fake Discord IPC server |
 | `npm run verify` | Both of the above |
-| `npm run electron:smoke` | Launch the real app against a fixture game page and check the bridge, vault, custom CSS, settings window and benchmark round trip |
+| `npm run electron:smoke` | Launch the real app against a fixture game page and check the bridge, vault, custom CSS, settings window, benchmark round trip, Reload, the site going down, a page crash, a page hang and Exit game; then two short runs for the leave question (close the window, then quit the app, mid-run) and one for a second launch. `BUNNYHOP_SMOKE=close` (or `close-app`, `second`) runs just one |
 | `npm run electron:pack` | Build the unpacked app into `dist/electron` |
 | `npm run electron:packaged-smoke` | The smoke test against that packaged build |
 | `npm run electron:gpu` | Print what Chromium reports about the GPU |
+| `npm run update-test` | Two test builds and a local feed to [try an update for real](releases.md#try-an-update-for-real) |
 | `npm run release:*` | The release steps in [releases](releases.md) |
 
 Run `verify` and `electron:smoke` before every pull request, and the packaged smoke test for anything that touches packaging.
@@ -48,8 +49,15 @@ Everything lives in `electron/`.
 | `content-cache.mjs` | The hash-checked map and asset cache |
 | `custom-css.mjs` | Reading and watching the custom CSS file |
 | `diagnostics.mjs` | Displays, GPU and the support report |
-| `update-check.mjs` | The signed update notice |
+| `update-check.mjs` | The signed release note, the site's update switch, and which file a copy gets |
+| `updater.mjs` | Downloads an update in the menus, checks it, and installs it as the client quits |
+| `install-update.mjs` | The last step for each kind of copy, and starting an AppImage again |
+| `load-error.mjs` | The page shown when the site can't be opened, and when to try again |
+| `recovery.mjs` | What to do after a page crash |
+| `client-log.mjs` | `logs/client.log`, without account names or address queries |
+| `window-state.mjs` | The window behind fullscreen, and where it opens |
 | `process-priority.mjs` | Windows process priority |
+| `quit.mjs` | Quitting after the game's last writes, and the leave question when a close would end a run |
 | `smoke.mjs` | The smoke-test harness (never runs in a release build) |
 
 Tests are in `electron/test/`. The release scripts are in `scripts/`.
@@ -67,7 +75,11 @@ The game's side lives in the separate bunnyhop.lol project (`apps/web/src/client
 | `getCachedContent(sha256)`, `cacheContent(sha256, bytes)` | both | The map cache |
 | `onBenchmark(listener)`, `benchmarkResult(result)` | both | F10's benchmark |
 | `onCustomCss(listener)` | client → game | The custom CSS file as `{ name, css }`, or `null`; sent on registration and on every save |
+| `selfUpdates` | client → game | `true`: the client looks after its own updates, so the site keeps its own line about old versions to itself |
+| `onUpdate(listener)` | client → game | The update as `{ state, version }`, now and on every change. The home screen shows `ready`, `available` and `saved` |
+| `installUpdate()` | game → client | Restart to update; `false` when nothing is ready |
 | `openSettings()`, `setFullscreen(on)` | game → client | Open F10, toggle fullscreen |
+| `quit()` | game → client | Exit game in the game's menus: close the windows and quit, once what the page sent while unloading has gone (a second at most). Without it the game calls `window.close()`, which also quits, since the app quits when its last window closes |
 
 The main process accepts these only from the top frame of the main game window on a bunnyhop.lol origin, and it bounds and validates every value. A change to the bridge needs both projects: keep the client working against today's game, and the game working without the client.
 

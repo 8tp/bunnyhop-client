@@ -1,6 +1,6 @@
 import { sanitizeWindowBounds } from './window-state.mjs';
 import { sanitizeCustomCssPath } from './custom-css.mjs';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -23,11 +23,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   pinDeviceScale: false,
   processPriority: 'normal',
   preferredDisplay: 'primary',
-  preferHighestRefresh: false,
+  preferHighestRefresh: true,
   localRunVault: true,
   capturePersonalBests: false,
   showDiagnosticsOnStart: false,
   updates: true,
+  autoUpdate: true,
   discordRichPresence: true,
   discordApplicationId: BUNNYHOP_DISCORD_APPLICATION_ID,
   discordShowMap: true,
@@ -129,6 +130,8 @@ export function sanitizeSettings(raw = {}) {
     capturePersonalBests: bool(input.capturePersonalBests, base.capturePersonalBests),
     showDiagnosticsOnStart: bool(input.showDiagnosticsOnStart, base.showDiagnosticsOnStart),
     updates: bool(input.updates, base.updates),
+    /* New in 0.2.7. Whoever had turned update notices off keeps updating by hand. */
+    autoUpdate: bool(input.autoUpdate, input.updates === false ? false : base.autoUpdate),
     discordRichPresence: bool(input.discordRichPresence, base.discordRichPresence),
     discordApplicationId: /^\d{17,20}$/.test(String(input.discordApplicationId || '')) ? String(input.discordApplicationId) : BUNNYHOP_DISCORD_APPLICATION_ID,
     discordShowMap: bool(input.discordShowMap, base.discordShowMap),
@@ -170,7 +173,15 @@ export function loadSettings(file = defaultSettingsPath()) {
 export function saveSettings(file, input) {
   const settings = sanitizeSettings(input);
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+  /* Beside it, then over it: a crash or a full disk halfway leaves the old settings, not half a file that reads as defaults. */
+  const temporary = `${file}.tmp`;
+  try {
+    writeFileSync(temporary, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+    renameSync(temporary, file);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
   return settings;
 }
 

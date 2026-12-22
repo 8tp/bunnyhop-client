@@ -18,6 +18,8 @@ files:
   - electron/process-priority.mjs
   - electron/smoke.mjs
   - electron/update-check.mjs
+  - electron/updater.mjs
+  - electron/install-update.mjs
   - electron/content-cache.mjs
   - electron/coalesced-writer.mjs
   - electron/branding.mjs
@@ -34,6 +36,10 @@ files:
   - electron/window-state.mjs
   - electron/custom-css.mjs
   - electron/custom-skies.mjs
+  - electron/quit.mjs
+  - electron/client-log.mjs
+  - electron/load-error.mjs
+  - electron/recovery.mjs
   - package.json
 asar: true
 afterPack: electron/after-pack.cjs
