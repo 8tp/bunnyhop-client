@@ -25,6 +25,7 @@ import {
   gameUrl,
   isAllowedNavigation,
   isAllowedSubframe,
+  childLink,
   isGameUrl,
   isSafeExternal,
   isMenuUrl,
@@ -278,6 +279,22 @@ function guardNavigation(event, url, contents) {
   event.preventDefault();
   openExternal(url);
   console.warn('[client] blocked navigation to', url);
+}
+
+/* Play on a page in its own window (About, Privacy, a replay) used to start a
+   second game there. The game window takes the link, with its own question
+   when a timed run is on, and the other window closes. */
+function playInGameWindow(event, url, contents) {
+  if (!gameWindow || gameWindow.isDestroyed() || contents === gameWindow.webContents) return false;
+  if (settingsWindow && !settingsWindow.isDestroyed() && contents === settingsWindow.webContents) return false;
+  const link = childLink(url);
+  if (!link) return false;
+  event.preventDefault();
+  const child = BrowserWindow.fromWebContents(contents);
+  if (link === 'focus') showGameWindow(); else navigateDeepLink(url);
+  // Not from inside its own navigation event.
+  setImmediate(() => { if (child && !child.isDestroyed()) child.close(); });
+  return true;
 }
 
 function ensureVaults() {
@@ -583,7 +600,7 @@ function installAuxiliaryHotkeys(contents, win = null) {
 }
 
 app.on('web-contents-created', (_event, contents) => {
-  contents.on('will-navigate', (event, url) => guardNavigation(event, url, contents));
+  contents.on('will-navigate', (event, url) => { if (!playInGameWindow(event, url, contents)) guardNavigation(event, url, contents); });
   contents.on('will-redirect', (event, url) => guardNavigation(event, url, contents));
   contents.setWindowOpenHandler(({ url }) => {
     /* A game link that asks for a new tab (watch a duel replay, a share

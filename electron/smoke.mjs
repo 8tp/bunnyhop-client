@@ -343,6 +343,43 @@ function runSecondLaunchSmoke({ app, win }) {
   });
 }
 
+/* A page in its own window: reading on stays there; a link that starts the
+   game closes it and goes to the game window, Home leaves the game as it is. */
+function runBesideSmoke({ app, win }) {
+  const fail = message => { process.stderr.write(`electron smoke: ${message}\n`); app.exit(1); };
+  const deadline = setTimeout(() => fail('second window timeout'), 25000);
+  const until = async (ok, message) => {
+    for (let i = 0; i < 100; i++) { if (ok()) return; await new Promise(resolve => setTimeout(resolve, 50)); }
+    throw new Error(message);
+  };
+  const open = async () => {
+    const created = new Promise(resolve => win.webContents.once('did-create-window', resolve));
+    await win.webContents.executeJavaScript(`void window.open('/about', '_blank', 'noopener')`, true);
+    const child = await created;
+    await until(() => child.webContents.getURL().endsWith('/about') && !child.webContents.isLoading(), 'the page did not open in its own window');
+    return child;
+  };
+  const go = (child, to) => child.webContents.executeJavaScript(`void setTimeout(() => location.assign(${JSON.stringify(to)}), 0)`, true);
+  win.webContents.once('did-finish-load', async () => {
+    try {
+      let child = await open();
+      await go(child, '/privacy');
+      await until(() => child.webContents.getURL().endsWith('/privacy'), 'a page to read did not open in its window');
+      await go(child, '/?map=bhop_smoke');
+      await until(() => child.isDestroyed(), 'Play left the second window open');
+      await until(() => new URL(win.webContents.getURL()).searchParams.get('map') === 'bhop_smoke' && !win.webContents.isLoading(), 'Play did not reach the game window');
+      child = await open();
+      await go(child, '/');
+      await until(() => child.isDestroyed(), 'Home left the second window open');
+      if (new URL(win.webContents.getURL()).searchParams.get('map') !== 'bhop_smoke') throw new Error('Home moved the game window');
+      if (BrowserWindow.getAllWindows().length !== 1) throw new Error('more than one window left');
+      clearTimeout(deadline);
+      process.stdout.write('electron smoke: links in a second window passed (Play goes to the game window, pages stay)\n');
+      app.quit();
+    } catch (error) { fail(error.message); }
+  });
+}
+
 /* Exit game: the game page asks the app to quit while the settings window is
    open and its own beforeunload handler would hold the page. Both windows
    close, the page's pagehide beacon reaches the game origin before the app
@@ -370,6 +407,7 @@ export function runSmoke({ app, win, mode, launch, createSettingsWindow }) {
   if (mode === 'hold') return;
   if (mode === 'close' || mode === 'close-app') return runCloseSmoke({ app, win, mode, createSettingsWindow });
   if (mode === 'second') return runSecondLaunchSmoke({ app, win });
+  if (mode === 'beside') return runBesideSmoke({ app, win });
   const cssFile = smokeCustomCss();
   const deadline = setTimeout(() => { process.stderr.write('electron smoke: timeout\n'); app.exit(1); }, 45000);
   win.webContents.once('dom-ready', async () => {

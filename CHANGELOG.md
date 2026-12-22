@@ -9,6 +9,7 @@
 - **Exit game closes the client cleanly.** Exit game in the game's menus now closes the client itself, without a second question, and waits a moment for your play time and leaving the server to reach the site.
 - **F11 leaves fullscreen again.** On Windows and Linux, F11 and the game's own fullscreen switch did nothing after a fullscreen launch, which is the default. They now give you a window with its own size and place, and the client remembers it.
 - **Starting Bunnyhop twice** no longer flashes a second window: the running game comes to the front, also when it was minimized. A `bunnyhop://` link that starts the client opens the game right there, instead of the home page first. Closing the game closes its settings window too.
+- **One game at a time.** Play on a page that opened in its own window, such as About or a replay, now goes to the game you already have open and closes that window. It used to start a second game there.
 - **When bunnyhop.lol can't be reached** the client says so and keeps trying by itself, then opens the map or server you were going to. A site that didn't answer used to leave a black window.
 - **When the page crashes,** Reload opens it where you were, not on the home page. When it hangs for 30 seconds you can wait or reload, and F10 → Client → Reload the game loads it again whenever you like.
 - **Discord sign-in has a way back.** Escape asks to return to the game, Alt+Left goes back, and F10 and F11 work there. Links to Discord servers open in your own browser.

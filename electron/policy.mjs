@@ -41,6 +41,19 @@ export function newWindowTarget(url, openerUrl) {
   return isSafeExternal(url) && !isGameUrl(url) ? 'external' : null;
 }
 
+/* The site's addresses that start the game (its ui/nav.ts). Not here: pages to read, the avatar maker, replays. */
+const GAME_PAGE = /^\/(?:(?:maps|u|g|daily|recap)(?:\/[^/]+)?|ranks|stats|servers|gauntlets)?\/?$/;
+
+/**
+ * What a window opened beside the game does with a link in it: 'game' for one that starts the game, which the game
+ * window opens instead; 'focus' for the bare home page, where the game window as it is will do; null to follow it.
+ */
+export function childLink(url) {
+  const u = parse(url);
+  if (!isGameUrl(url) || !GAME_PAGE.test(u.pathname) || u.searchParams.has('replay')) return null;
+  return u.pathname === '/' && isMenuUrl(url) ? 'focus' : 'game';
+}
+
 /**
  * What a key press does while the game window shows a sign-in page: 'back'
  * (Alt+Left), 'ask' (Escape, which Discord's own dialogs use too), 'settings',
