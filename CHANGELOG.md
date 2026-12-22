@@ -20,6 +20,7 @@
 - A blocked run vault folder or a full disk no longer stops the client from starting or loses your settings.
 - F10's support report now includes the client's own log of errors, without account details.
 - Electron 45.8.2 (Chromium 156.0.8078.159, Node.js 24.24.0) instead of 45.5.0, for the Chromium security fixes released since, including a critical one.
+- **New app icon,** the logo bunnyhop.lol got with v0.1.0.
 
 ## 0.2.6
 
