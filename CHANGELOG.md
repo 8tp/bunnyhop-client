@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.8
+
+- Electron 45.8.3 instead of 45.8.2, for the Chromium security fixes released since: page layout, drawing, animations and stylesheets. Chromium (156.0.8078.159) and Node.js (24.24.0) keep their version numbers.
+- Works the same with the game's v0.1.2 update: medals, likes, and the Slow-Mo and TAS styles. Nothing else changes.
+- The first version 0.2.7 can get by itself. With the Windows installer or the AppImage it downloads while you're in the menus and installs when you quit. With the Windows zip, the Mac app or the `.deb`, press **Download** in F10 → Client, then **Open**.
+
 ## 0.2.7
 
 - **The client updates itself.** With the Windows installer or the AppImage, a new version downloads while you're in the menus and installs when you quit, or at once from **Restart to update** in F10 or on the home screen. It never downloads during a map, and the client never restarts by itself. Your settings, sign-in, vault and saved maps stay. F10 → Client → **Update automatically** turns it off. 0.2.7 itself is one more download by hand.
